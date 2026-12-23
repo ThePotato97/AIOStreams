@@ -1,20 +1,23 @@
 import { t } from '@lingui/core/macro';
-import { toast } from 'sonner';
 import type { Host } from '..';
 import { onSettingsChange, settings, type PlayerEngine } from '@/lib/settings';
-import { backGesture, backPressed, noteHomeScroll } from './back-slide';
-import { appBridge, ask } from './bridge';
+import { appHost, appNowPlaying } from './app-host';
+import { backGesture, backPressed } from './back-slide';
+import { appBridge, appRenderer, ask } from './bridge';
+import { shellCrashReports } from './reports';
 import { shellDownloads } from './downloads';
-import { appEngine, setEngine } from './player';
+import { leaveOnSecondBack } from './leave';
+import { shellStreams } from './streams';
+import { appEngine, keepSubtitleFont, setEngine } from './player';
+import { shellUpdates } from './updates';
 import { resolveYouTube } from './youtube';
 
 let fullscreen = false;
-let leaveAsked = 0;
-const LEAVE_MS = 2000;
 
 const androidDownloads = {
   ...shellDownloads,
   folder: { choose: () => appBridge()?.send({ type: 'download-folder' }) },
+  wifiOnly: true,
 };
 
 /**
@@ -38,7 +41,6 @@ export function setupAndroid(): () => void {
     else if (m.type === 'back-gesture' && !bridge.tv) backGesture(m);
     else if (m.type === 'player-engine') setEngine(m.name);
   });
-  const stopNotingHome = bridge?.tv ? undefined : noteHomeScroll();
   // The keyboard opening over a field that already had focus doesn't bring it into view.
   const showField = () => {
     const field = document.activeElement;
@@ -53,7 +55,6 @@ export function setupAndroid(): () => void {
   return () => {
     unsubscribeSettings();
     unsubscribe?.();
-    stopNotingHome?.();
     window.removeEventListener('resize', showField);
     window.visualViewport?.removeEventListener('resize', showField);
   };
@@ -114,22 +115,44 @@ const watchNext: NonNullable<Host['watchNext']> = (items) =>
 export const saveMpvConfig = (text: string) =>
   mpvConfig({ type: 'mpv-config-save', text });
 
-export const androidHost: Host = {
+export const androidHost = appHost({
   name: 'android-app',
+  get app() {
+    const bridge = appBridge();
+    const tv = !!bridge?.tv;
+    return {
+      id: tv ? 'android-tv' : 'android',
+      get label() {
+        return t`Android app`;
+      },
+      // eslint-disable-next-line lingui/no-unlocalized-strings -- how the server lists sign-ins
+      clientName: tv ? 'AIOStreams Android TV' : 'AIOStreams Android',
+      version: bridge?.version,
+      release: 'android',
+      system: 'android',
+    };
+  },
   resolveYouTube,
+  get streams() {
+    const bridge = appBridge();
+    return bridge?.torrents || bridge?.usenet ? shellStreams : undefined;
+  },
   get tv() {
     return appBridge()?.tv === true;
   },
   device: () => ({ id: appBridge()?.deviceId, name: appBridge()?.device }),
   player: appEngine,
-  playerFeatures: [
-    'audio',
-    'chapters',
-    'stats',
-    'headers',
-    'upscaling',
-    'anyFormat',
-  ],
+  updates: shellUpdates(true),
+  crashReports: shellCrashReports,
+  nowPlaying: appNowPlaying,
+  returnLinks: true,
+  // Our renderer opens its keyboard only on OK, and lays the page out above it.
+  get focusOpensKeyboard() {
+    return !appRenderer().active;
+  },
+  get keyboardPans() {
+    return !appRenderer().active;
+  },
   // A TV has little storage and is always online.
   get downloads() {
     return appBridge()?.tv ? undefined : androidDownloads;
@@ -150,18 +173,7 @@ export const androidHost: Host = {
     active: () => fullscreen,
     set: (on) => appBridge()?.send({ type: 'fullscreen', value: on }),
   },
-  // Back ends at Home, as in other Android apps, rather than walking the history before it; a second press leaves.
-  back: () => {
-    if ((location.hash.slice(1).split('?')[0] || '/') !== '/') return false;
-    if (Date.now() - leaveAsked < LEAVE_MS) {
-      leaveAsked = 0;
-      appBridge()?.send({ type: 'exit' });
-    } else {
-      leaveAsked = Date.now();
-      toast(t`Press Back again to leave`, { duration: LEAVE_MS });
-    }
-    return true;
-  },
+  back: leaveOnSecondBack,
   exit: () => appBridge()?.send({ type: 'exit' }),
   levels: {
     read: () => ask({ type: 'levels' }, 'levels'),
@@ -174,4 +186,5 @@ export const androidHost: Host = {
         value: null,
       }),
   },
-};
+  subtitleFont: keepSubtitleFont,
+});

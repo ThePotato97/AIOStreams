@@ -42,6 +42,9 @@ internal object AssNative {
     external fun setWindow(handle: Long, surface: Surface?, width: Int, height: Int)
 
     @JvmStatic
+    external fun setGpu(handle: Long, on: Boolean)
+
+    @JvmStatic
     external fun setFrameSize(handle: Long, width: Int, height: Int)
 
     @JvmStatic
@@ -53,7 +56,7 @@ internal object AssNative {
     @JvmStatic
     external fun setStyle(
         handle: Long, override: Int, color: Int, outlineColor: Int, backColor: Int,
-        outlineSize: Double, borderStyle: Int, bold: Boolean, shadowSize: Double, fontFile: String?,
+        outlineSize: Double, borderStyle: Int, bold: Boolean, shadowSize: Double, fontFile: String?, brightness: Int,
     )
 
     @JvmStatic

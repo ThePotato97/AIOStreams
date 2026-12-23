@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use aiostreams_desktop_core::bridge::{Inbound, Outbound, PROTOCOL_VERSION, VideoFrame, origin};
 use aiostreams_desktop_core::downloads::{self, Downloads};
+use aiostreams_desktop_core::engine;
 use aiostreams_desktop_core::external::{self, External};
 use aiostreams_desktop_core::playback::{self, PlayerState};
 use aiostreams_desktop_core::player::Player;
@@ -227,6 +228,8 @@ pub struct Paths {
     download_folder: PathBuf,
     /// The upscaling shader, which mpv only reads from a file.
     upscaling_hook: PathBuf,
+    /// The torrent engine's state and disk cache.
+    torrents: PathBuf,
 }
 
 pub struct App {
@@ -248,8 +251,43 @@ fn about() -> String {
     )
 }
 
-fn bridge_script() -> String {
-    include_str!("bridge.js")
+fn player_declaration() -> serde_json::Value {
+    let mut features = vec![
+        "audio",
+        "chapters",
+        "stats",
+        "headers",
+        "upscaling",
+        "anyFormat",
+        "miniPlayer",
+        "launch",
+    ];
+    if platform::PIP {
+        features.extend(["pictureInPicture", "pipControls"]);
+    }
+    let mut options = vec![
+        "mpv-folder",
+        "cache-size",
+        "hardware-decoding",
+        "dolby-vision",
+        "audio-device",
+        "audio-channels",
+        "passthrough",
+        "dialogue-boost",
+        "night-mode",
+        "audio-delay",
+    ];
+    if cfg!(target_os = "macos") {
+        options.push("video-output");
+    }
+    serde_json::json!({ "features": features, "options": options })
+}
+
+fn bridge_script(web: &Path) -> String {
+    let shared = std::fs::read_to_string(web.join("bridge.js")).unwrap_or_else(|e| {
+        platform::fatal(&format!("The web app's bridge.js could not be read: {e}"))
+    });
+    let own = include_str!("bridge.js")
         .replace("__PROTOCOL__", &PROTOCOL_VERSION.to_string())
         .replace(
             "__VERSION__",
@@ -259,7 +297,7 @@ fn bridge_script() -> String {
             "__PLATFORM__",
             &serde_json::to_string(platform::PLATFORM).unwrap(),
         )
-        .replace("__PIP__", &platform::PIP.to_string())
+        .replace("__PLAYER__", &player_declaration().to_string())
         .replace(
             "__DEVICE__",
             &serde_json::to_string(&platform::device_name()).unwrap(),
@@ -267,7 +305,8 @@ fn bridge_script() -> String {
         .replace(
             "__HOURS24__",
             &platform::hours24().map_or("undefined".into(), |on| on.to_string()),
-        )
+        );
+    format!("(() => {{\n{shared}\n{own}\n}})();")
 }
 
 fn main() {
@@ -301,13 +340,18 @@ fn main() {
         log::info!("already running; brought its window forward");
         return;
     };
+    platform::check_super_resolution();
+    #[cfg(target_os = "linux")]
+    platform::check_web_sandbox();
     #[cfg(target_os = "linux")]
     if let Some(port) = args.debug_port {
         // SAFETY: set before the web view starts, which is what reads it.
         unsafe { std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", format!("127.0.0.1:{port}")) };
     }
 
-    let web = args.web.is_none().then(|| web_dir(&args));
+    let bundled = web_dir(&args);
+    let bridge = bridge_script(&bundled);
+    let web = args.web.is_none().then_some(bundled);
     let start_url = args.web.clone().unwrap_or_else(|| platform::APP_URL.into());
     log::info!(
         "paths web={} data={}",
@@ -329,6 +373,7 @@ fn main() {
         downloads: data_dir.join("downloads.json"),
         download_folder,
         upscaling_hook: data_dir.join("upscaling.glsl"),
+        torrents: data_dir.join("torrents"),
     });
     shell::run(App {
         args,
@@ -337,7 +382,7 @@ fn main() {
         app_origin,
         data_dir,
         paths,
-        bridge: bridge_script(),
+        bridge,
     });
 }
 
@@ -467,6 +512,7 @@ pub fn start_player(
         auto_cache,
         choices,
         paths.upscaling_hook.clone(),
+        platform::display_probe(video),
         Arc::new(emit),
     )
     .unwrap_or_else(|e| platform::fatal(&format!("mpv failed to start: {e}")))
@@ -486,6 +532,11 @@ pub fn start_external(paths: &Paths, emit: impl Fn(Outbound) + Send + Sync + 'st
 /// `emit` is called on the download queue's thread.
 pub fn start_downloads(paths: &Paths, emit: impl Fn(Outbound) + Send + 'static) -> Downloads {
     Downloads::start(paths.downloads.clone(), paths.download_folder.clone(), emit)
+}
+
+/// `emit` is called on the torrent worker's thread.
+pub fn start_torrents(paths: &Paths, emit: impl Fn(Outbound) + Send + 'static) {
+    engine::start(paths.torrents.clone(), emit)
 }
 
 const SUBTITLE_TYPES: &[&str] = &["srt", "vtt", "ass", "ssa", "sub", "sup"];
@@ -512,6 +563,26 @@ fn save_subtitle(dir: &Path, name: &str, data: &str) -> Result<PathBuf, String> 
     ));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+const MAX_FONT_BYTES: usize = 20 << 20;
+
+/// In mpv's fonts folder, where libass looks for fonts.
+fn keep_font(mpv: &Path, data: Option<&str>) -> Result<(), String> {
+    let dir = mpv.join("fonts");
+    let path = dir.join("subtitle-font");
+    let Some(data) = data else {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    };
+    let bytes = BASE64.decode(data).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_FONT_BYTES {
+        return Err("too big".into());
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())
 }
 
 /// Keeps the display on while a file plays.
@@ -574,6 +645,7 @@ pub fn handle(
             };
             if let Some(Err(e)) = done {
                 fail(format!("player-load: {e}"));
+                emit(playback::ended("error", Some(e), None, to_external));
             }
         }
         Inbound::PlayerStop { external: true } => external.stop(),
@@ -709,6 +781,10 @@ pub fn handle(
                 Err(e) => fail(format!("subtitle file {title}: {e}")),
             }
         }
+        Inbound::SubtitleFont { data } => match keep_font(&paths.mpv, data.as_deref()) {
+            Ok(()) => emit(Outbound::SubtitleFont),
+            Err(e) => fail(format!("subtitle font: {e}")),
+        },
         Inbound::ExternalPlayers => emit(external.players()),
         Inbound::ExternalChoose { player } => match external::Kind::parse(&player) {
             Some(kind) => send(UserEvent::ChoosePlayer(kind)),
@@ -749,7 +825,9 @@ pub fn handle(
                 platform: platform::PLATFORM,
                 mpv,
                 ffmpeg,
+                engine: engine::VERSION,
                 ac3_encoder: player.as_ref().is_some_and(Player::ac3_encoder),
+                super_resolution: platform::super_resolution(),
             });
         }
         Inbound::VideoOutput { output } => {
@@ -825,6 +903,7 @@ pub fn handle(
         Inbound::DownloadConfig { concurrent } => {
             downloads.send(downloads::Command::SetConcurrent(concurrent))
         }
+        Inbound::Stream(request) => engine::send(request),
         Inbound::WebError { message } => log::error!(target: "web", "{}", page_text(&message)),
         Inbound::Log { level, message } => {
             log::log!(target: "web", log::Level::from(level), "{}", page_text(&message))

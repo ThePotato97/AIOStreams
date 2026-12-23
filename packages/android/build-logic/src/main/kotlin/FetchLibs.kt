@@ -13,7 +13,7 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
-/** Downloads the libs AAR `libs.pin` names, checks its SHA-256, and unpacks what the module builds with. */
+/** Downloads the AAR a pin names, checks its SHA-256, and unpacks what the module builds with. */
 abstract class FetchLibs : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -62,5 +62,14 @@ abstract class FetchLibs : DefaultTask() {
             }
         }
         aar.delete()
+
+        val font = res.file("raw/subfont.ttf").get().asFile
+        if (font.exists()) {
+            val hash = MessageDigest.getInstance("SHA-256").digest(font.readBytes()).joinToString("") { "%02x".format(it) }
+            res.file("values/subfont.xml").get().asFile.run {
+                parentFile.mkdirs()
+                writeText("<resources>\n    <string name=\"subfont_sha256\" translatable=\"false\">$hash</string>\n</resources>\n")
+            }
+        }
     }
 }

@@ -47,6 +47,22 @@ async function getAppliedIds(driver: DbDriver): Promise<Set<number>> {
   return new Set((await getApplied(driver)).keys());
 }
 
+/**
+ * This fork's migrations that were once numbered among upstream's, and the
+ * numbers they keep now. A database that applied one under its old number has
+ * it moved, so upstream's migration of that number then runs.
+ */
+const FORK_RENUMBERED = [{ name: 'simkl_accounts', from: 51, to: 1001 }];
+
+async function renumberForkMigrations(driver: DbDriver): Promise<void> {
+  for (const m of FORK_RENUMBERED) {
+    await driver.exec(
+      `UPDATE _migrations SET id = ? WHERE id = ? AND name = ?`,
+      [m.to, m.from, m.name]
+    );
+  }
+}
+
 /** A name never changes once published, so a mismatch means a foreign build. */
 function assertNotForeign(applied: Map<number, string>): void {
   const conflicts = MIGRATIONS.filter(
@@ -137,6 +153,7 @@ export async function getMigrationStatus(driver: DbDriver): Promise<{
 export async function runMigrations(driver: DbDriver): Promise<void> {
   return withMigrationLock(driver, async () => {
     await ensureMigrationsTable(driver);
+    await renumberForkMigrations(driver);
 
     const appliedRows = await getApplied(driver);
     assertNotForeign(appliedRows);

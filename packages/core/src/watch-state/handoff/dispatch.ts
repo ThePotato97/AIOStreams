@@ -26,11 +26,14 @@ const logger = createLogger('playback-handoff');
 /**
  * Transitions key on position, not a clock bucket, so a pause and the resume
  * after it stay two events, and on when the playback began, so a later viewing
- * never repeats an earlier one's ids. A mark keys on its timestamp.
+ * never repeats an earlier one's ids. A mark or a dismissal keys on its
+ * timestamp.
  */
 function idempotencyKeyFor(event: PlaybackEventInput, at: number): string {
   const suffix =
-    event.kind === 'played' || event.kind === 'unplayed'
+    event.kind === 'played' ||
+    event.kind === 'unplayed' ||
+    event.kind === 'dismissed'
       ? at
       : `${Math.round(event.positionMs ?? 0)}${event.sessionStartedAt ? `|${event.sessionStartedAt}` : ''}`;
   return `${event.itemKey}|${event.kind}|${suffix}`;
@@ -188,7 +191,7 @@ export async function ensurePlaybackSink(
   scope: WatchScope,
   sink: ResolvedPlaybackSink
 ): Promise<SinkRow> {
-  const key = `${scope.uuid}|${scope.persona}|${sink.instanceId}`;
+  const key = `${scope.uuid}|${scope.profile}|${sink.instanceId}`;
   const hash = routingHashOf(sink);
   const now = Date.now();
 
@@ -235,7 +238,7 @@ export async function retireUnusedSinks(
   scope: WatchScope,
   keep: readonly string[]
 ): Promise<void> {
-  const prefix = `${scope.uuid}|${scope.persona}|`;
+  const prefix = `${scope.uuid}|${scope.profile}|`;
   for (const key of sinkRows.keys()) {
     if (key.startsWith(prefix) && !keep.includes(key.slice(prefix.length)))
       sinkRows.delete(key);
@@ -243,18 +246,18 @@ export async function retireUnusedSinks(
   await PlaybackHandoffRepository.retireSinksExcept(scope, keep, Date.now());
 }
 
-export async function retireOtherPersonaSinks(
+export async function retireOtherProfileSinks(
   uuid: string,
-  keepPersonaIds: readonly string[]
+  keepProfileIds: readonly string[]
 ): Promise<void> {
   for (const key of sinkRows.keys()) {
-    const [owner, persona] = key.split('|');
-    if (owner === uuid && persona && !keepPersonaIds.includes(persona))
+    const [owner, profile] = key.split('|');
+    if (owner === uuid && profile && !keepProfileIds.includes(profile))
       sinkRows.delete(key);
   }
-  await PlaybackHandoffRepository.retireOtherPersonas(
+  await PlaybackHandoffRepository.retireOtherProfiles(
     uuid,
-    keepPersonaIds,
+    keepProfileIds,
     Date.now()
   );
 }
@@ -318,8 +321,8 @@ const BULK_LANE = 1;
 const BULK_PART_SIZE = 500;
 
 /**
- * A mark is the final word on an item, a transition supersedes the transitions
- * before it, and a finished stop settles any mark still waiting.
+ * A mark is the final word on an item, a transition or a dismissal supersedes
+ * those before it, and a finished stop settles any mark still waiting.
  */
 function replacesFor(
   kind: PlaybackEventKind,
@@ -340,7 +343,8 @@ function replacesFor(
       return RATING_EVENTS;
     case 'start':
     case 'pause':
-      return ['start', 'pause'];
+    case 'dismissed':
+      return ['start', 'pause', 'dismissed'];
     case 'stop':
       return played ? ['played', 'unplayed'] : [];
   }

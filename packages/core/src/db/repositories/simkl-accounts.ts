@@ -7,8 +7,8 @@ export type SimklAccountStatus = 'ok' | 'expired';
 
 export interface SimklOwner {
   uuid: string;
-  /** Empty for the account's own user. */
-  persona: string;
+  /** The profile whose history it is; empty for the configuration's owner. Stored as `persona`. */
+  profile: string;
 }
 
 /** What the configure page may see: no tokens. */
@@ -52,7 +52,7 @@ const COLUMNS = raw(
 function toAccount(row: SimklRow): SimklAccount {
   return {
     uuid: row.uuid,
-    persona: row.persona,
+    profile: row.persona,
     username: row.username,
     scope: row.scope,
     status: row.status === 'expired' ? 'expired' : 'ok',
@@ -77,7 +77,7 @@ export class SimklAccountRepository {
   static async get(owner: SimklOwner): Promise<SimklAccount | null> {
     const row = await getDb().maybeOne<SimklRow>(
       sql`SELECT ${COLUMNS} FROM simkl_accounts
-           WHERE uuid = ${owner.uuid} AND persona = ${owner.persona}`
+           WHERE uuid = ${owner.uuid} AND persona = ${owner.profile}`
     );
     return row ? toAccount(row) : null;
   }
@@ -86,7 +86,7 @@ export class SimklAccountRepository {
   static async tokens(owner: SimklOwner): Promise<SimklTokens | null> {
     const row = await getDb().maybeOne<SimklRow>(
       sql`SELECT ${COLUMNS} FROM simkl_accounts
-           WHERE uuid = ${owner.uuid} AND persona = ${owner.persona}`
+           WHERE uuid = ${owner.uuid} AND persona = ${owner.profile}`
     );
     if (!row) return null;
     const accessToken = open(row.access_token);
@@ -111,7 +111,7 @@ export class SimklAccountRepository {
       sql`INSERT INTO simkl_accounts
             (uuid, persona, username, access_token, refresh_token, expires_at,
              scope, status, last_error, created_at, updated_at)
-          VALUES (${owner.uuid}, ${owner.persona}, ${username},
+          VALUES (${owner.uuid}, ${owner.profile}, ${username},
                   ${seal(tokens.accessToken)}, ${seal(tokens.refreshToken)},
                   ${tokens.expiresAt}, ${tokens.scope}, 'ok', NULL, ${now}, ${now})
           ON CONFLICT (uuid, persona) DO UPDATE SET
@@ -140,7 +140,7 @@ export class SimklAccountRepository {
             status = 'ok',
             last_error = NULL,
             updated_at = ${Date.now()}
-          WHERE uuid = ${owner.uuid} AND persona = ${owner.persona}`
+          WHERE uuid = ${owner.uuid} AND persona = ${owner.profile}`
     );
   }
 
@@ -148,14 +148,14 @@ export class SimklAccountRepository {
     await getDb().exec(
       sql`UPDATE simkl_accounts SET status = 'expired', last_error = ${error},
             updated_at = ${Date.now()}
-          WHERE uuid = ${owner.uuid} AND persona = ${owner.persona}`
+          WHERE uuid = ${owner.uuid} AND persona = ${owner.profile}`
     );
   }
 
   static async remove(owner: SimklOwner): Promise<boolean> {
     const { rowCount } = await getDb().exec(
       sql`DELETE FROM simkl_accounts
-           WHERE uuid = ${owner.uuid} AND persona = ${owner.persona}`
+           WHERE uuid = ${owner.uuid} AND persona = ${owner.profile}`
     );
     return rowCount > 0;
   }

@@ -32,18 +32,20 @@ import {
   duration,
   episodeCode,
   ticksToMs,
+  seriesStatus,
   untilLabel,
 } from '@/lib/format';
 import { Overview } from '@/components/media/overview';
 import { Scores, scoresOf } from '@/components/media/scores';
-import { ExternalLinks } from '@/components/media/external-links';
+import { ExternalLinks, shownLinks } from '@/components/media/external-links';
 import {
   usePreloadVersions,
   useVersionPicker,
 } from '@/features/versions/version-picker';
+import { useEpisodeChoice } from '@/features/downloads/choose-episodes';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
 import { useHold } from '@/hooks/use-hold';
-import { focusDialog, useDialogStart } from '@/lib/input';
+import { focusDialog, useStart } from '@/lib/input';
 import { CachedImage } from '@/components/cached-image';
 import { trailersOf } from '@/lib/playback/trailers';
 import {
@@ -102,7 +104,7 @@ const MetaRow = React.memo(function MetaRow({ item }: { item: BaseItemDto }) {
   }
   if (scoresOf(item).length) parts.push(['score', <Scores item={item} />]);
   if (item.Type === 'Series' && item.Status) {
-    parts.push(['status', item.Status]);
+    parts.push(['status', seriesStatus(item.Status)]);
   }
   if (!parts.length) return null;
   return (
@@ -134,9 +136,12 @@ function linksFor(item: BaseItemDto, season?: BaseItemDto) {
 export function Header({
   item,
   season,
+  hero,
 }: {
   item: BaseItemDto;
   season?: BaseItemDto;
+  /** The page has art across its top. */
+  hero: boolean;
 }) {
   const { client } = useSession();
   const picker = useVersionPicker();
@@ -147,7 +152,29 @@ export function Header({
   const logo = logoUrl(client, item, { maxWidth: 416 });
   const [logoFailed, setLogoFailed] = React.useState(false);
   const poster = posterUrl(client, item, { maxWidth: 320 });
-  const links = React.useMemo(() => linksFor(item, season), [item, season]);
+  const collection = item.Type === 'BoxSet';
+  const badge = collection && !hero && !(logo && !logoFailed) ? poster : null;
+  const name =
+    logo && !logoFailed ? (
+      <CachedImage
+        data-ui="item-logo"
+        src={logo}
+        alt={item.Name ?? ''}
+        onError={() => setLogoFailed(true)}
+        className="max-h-24 max-w-[min(26rem,85%)] object-contain object-left max-sm:mx-auto max-sm:object-center lg:max-h-32"
+      />
+    ) : (
+      <h1
+        data-ui="item-title"
+        className="text-3xl font-bold leading-tight max-sm:text-center sm:text-4xl lg:text-5xl"
+      >
+        {item.Name}
+      </h1>
+    );
+  const links = React.useMemo(
+    () => shownLinks(linksFor(item, season)),
+    [item, season]
+  );
   const overviewImage = React.useMemo(
     () => landscapeUrls(client, item, { maxWidth: 480 }),
     [client, item]
@@ -190,10 +217,14 @@ export function Header({
   const shown = useQuickActions(item, target);
   const [more, setMore] = React.useState(false);
   const moreBox = React.useRef<HTMLDivElement>(null);
-  useDialogStart(moreBox, more);
+  useStart(moreBox, more);
   const holdRestart = useHold(
     target ? () => picker.play(target, { startMs: 0, held: true }) : undefined
   );
+  const choosing = !!useEpisodeChoice()?.choosing;
+  React.useEffect(() => {
+    if (choosing) setMore(false);
+  }, [choosing]);
 
   return (
     <div
@@ -201,7 +232,7 @@ export function Header({
       data-nav-top
       className="flex flex-col gap-6 md:flex-row md:items-end md:gap-8"
     >
-      {poster && (
+      {poster && !collection && (
         <CachedImage
           data-ui="item-poster"
           src={poster}
@@ -216,21 +247,26 @@ export function Header({
       )}
       <div className="min-w-0 max-w-3xl flex-1 space-y-4">
         <div data-ui="item-heading" className="space-y-4">
-          {logo && !logoFailed ? (
-            <CachedImage
-              data-ui="item-logo"
-              src={logo}
-              alt={item.Name ?? ''}
-              onError={() => setLogoFailed(true)}
-              className="max-h-24 max-w-[min(26rem,85%)] object-contain object-left max-sm:mx-auto max-sm:object-center lg:max-h-32"
-            />
-          ) : (
-            <h1
-              data-ui="item-title"
-              className="text-3xl font-bold leading-tight max-sm:text-center sm:text-4xl lg:text-5xl"
+          {badge ? (
+            <div
+              data-ui="item-name"
+              className="flex items-center gap-4 max-sm:justify-center"
             >
-              {item.Name}
-            </h1>
+              <CachedImage
+                data-ui="item-badge"
+                src={badge}
+                alt=""
+                className={cn(
+                  'flex-none rounded-lg object-cover ring-1 ring-white/10',
+                  cardShape(item) === 'poster'
+                    ? 'aspect-[2/3] h-20'
+                    : 'aspect-video h-14 lg:h-16'
+                )}
+              />
+              {name}
+            </div>
+          ) : (
+            name
           )}
           {item.Taglines?.[0] && (
             <p
@@ -335,17 +371,17 @@ export function Header({
               resumeMs={resumeMs}
             />
           )}
-          {!labelled && !!links?.length && (
-            <span
-              data-ui="item-actions-divider"
-              className="mx-1 hidden h-6 w-px bg-white/10 sm:block"
-              aria-hidden
-            />
-          )}
-          {!labelled && (
-            <div className="basis-full sm:basis-auto">
-              <ExternalLinks links={links} />
-            </div>
+          {!labelled && !!links.length && (
+            <>
+              <span
+                data-ui="item-actions-divider"
+                className="mx-1 hidden h-6 w-px bg-white/10 sm:block"
+                aria-hidden
+              />
+              <div className="basis-full sm:basis-auto">
+                <ExternalLinks links={links} />
+              </div>
+            </>
           )}
         </div>
         {labelled && (
@@ -403,7 +439,7 @@ export function Header({
                 caption="item-more-action"
               />
             </div>
-            {!!links?.length && (
+            {!!links.length && (
               <div className="mt-4 border-t border-white/10 pt-4">
                 <ExternalLinks links={links} />
               </div>

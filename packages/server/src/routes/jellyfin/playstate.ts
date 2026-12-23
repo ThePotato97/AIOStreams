@@ -159,7 +159,7 @@ function sessionOf(
   return {
     scope: ctx.watch,
     sessionKey: sessionKeyFor(ctx.client),
-    user: ctx.persona?.id ?? '',
+    user: ctx.profile.id,
     client: ctx.client,
     playSessionId,
   };
@@ -192,6 +192,7 @@ function tracksOf(req: Request): PlayingTracks {
 }
 
 const LATE_TICK_MS = 30_000;
+const CLIP_SHARE = 1 / 4;
 
 async function record(
   ctx: JellyfinRequestContext,
@@ -257,9 +258,12 @@ async function record(
 
   // one meta call on start and stop, none on the 5-10 s progress ticks
   const item = await itemFromDescriptor(ctx, d).catch(() => null);
+  const known = await durationFor(ctx, d, itemId, item, opts.mediaSourceId);
+  // Far shorter than the title, it measured something played in its place, as a notice clip.
   const durationMs =
-    opts.durationMs ??
-    (await durationFor(ctx, d, itemId, item, opts.mediaSourceId));
+    opts.durationMs && !(known && opts.durationMs < known * CLIP_SHARE)
+      ? opts.durationMs
+      : known;
   const event: WatchEvent = {
     type,
     identity,
@@ -823,9 +827,18 @@ router.post(
         typeof body.LastPlayedDate === 'string'
           ? Date.parse(body.LastPlayedDate)
           : NaN;
-      await getWatchStateProvider().record(ctx.watch, {
+      const ref = contentRefOf(d);
+      const identity = await watchIdentityFor(ref);
+      const provider = getWatchStateProvider();
+      const held =
+        body.PlaybackPositionTicks === 0
+          ? (await provider.getMany(ctx.watch, [identity.itemKey])).get(
+              identity.itemKey
+            )
+          : undefined;
+      const row = await provider.record(ctx.watch, {
         type: 'stop',
-        identity: await watchIdentityFor(contentRefOf(d)),
+        identity,
         // A time ahead of now would outrank every later play.
         at: at > 0 && at <= Date.now() ? at : undefined,
         positionMs: ticksToMs(body.PlaybackPositionTicks),
@@ -836,6 +849,9 @@ router.post(
             : undefined),
         snapshot: snapshotOf(item),
       });
+      // A late report leaves a later play's position in place.
+      if ((held?.positionMs ?? 0) > 0 && row?.positionMs === 0)
+        await reportPlayback(ctx, 'dismissed', ref, { item });
     }
     res.json((await userDataFor(ctx, d)) ?? {});
   })

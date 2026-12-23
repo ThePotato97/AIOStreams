@@ -28,7 +28,7 @@ use crate::placement::{self, MIN_SIZE, Placement, SETTLE};
 use crate::updates::Updater;
 use crate::{
     App, Edge, UserEvent, allowed_navigation, handle, platform, receive_script, serve,
-    start_downloads, start_external, start_player,
+    start_downloads, start_external, start_player, start_torrents,
 };
 use aiostreams_desktop_core::downloads::Command as DownloadCommand;
 
@@ -184,6 +184,8 @@ pub fn run(app: App) {
     let window = builder
         .build(&event_loop)
         .unwrap_or_else(|e| platform::fatal(&format!("could not open a window: {e}")));
+    #[cfg(windows)]
+    platform::fill_when_maximized(&window);
     let size = window.inner_size();
     #[cfg(target_os = "macos")]
     let _fullscreen_left = platform::on_fullscreen_left(&window, {
@@ -226,6 +228,12 @@ pub fn run(app: App) {
             let _ = proxy.send_event(UserEvent::Emit(receive_script(&message)));
         }
     }));
+    start_torrents(&paths, {
+        let proxy = proxy.clone();
+        move |message: Outbound| {
+            let _ = proxy.send_event(UserEvent::Emit(receive_script(&message)));
+        }
+    });
     let keys = {
         let proxy = proxy.clone();
         move |key| {
@@ -478,7 +486,11 @@ pub fn run(app: App) {
             }
             Event::UserEvent(UserEvent::Minimize) => window.set_minimized(true),
             Event::UserEvent(UserEvent::VideoFrame(frame)) => {
-                video.frame(frame, window.scale_factor());
+                #[cfg(windows)]
+                let scale = platform::page_scale(&webview).unwrap_or(window.scale_factor());
+                #[cfg(not(windows))]
+                let scale = window.scale_factor();
+                video.frame(frame, scale);
             }
             Event::UserEvent(UserEvent::Drag) => {
                 let _ = window.drag_window();

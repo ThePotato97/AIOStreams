@@ -1,7 +1,8 @@
+import type { PageMessage } from '@/bridge';
 import type { DownloadsHost } from '@/lib/downloads/types';
 import { appBridge } from './bridge';
 
-function send(message: { type: string; [key: string]: unknown }) {
+function send(message: PageMessage) {
   appBridge()?.send(message);
 }
 
@@ -12,6 +13,8 @@ export const shellDownloads: DownloadsHost = {
   remove: (id, files) => send({ type: 'download-remove', id, files }),
   list: () => send({ type: 'download-list' }),
   headers: true,
+  torrents: true,
+  usenet: true,
   configure: ({ concurrent, wifiOnly }) =>
     send({ type: 'download-config', concurrent, wifiOnly }),
   subscribe: (listener) =>

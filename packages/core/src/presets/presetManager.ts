@@ -71,6 +71,7 @@ import { KnabenPreset } from './knaben.js';
 import { LibraryPreset } from './library.js';
 import { EztvPreset } from './eztv.js';
 import { XtreamPreset } from './xtream.js';
+import { M3uPreset } from './m3u.js';
 import { TheRARBGPreset } from './therarbg.js';
 import { ThePirateBayPreset } from './thePirateBay.js';
 import { TsukihimePreset } from './tsukihime.js';
@@ -83,10 +84,12 @@ import { NekoBtPreset } from './nekoBt.js';
 import { EasynewsSearchPreset } from './easynewsSearch.js';
 import { SeaDexPreset } from './seadex.js';
 import { StreamNZBPreset } from './streamnzb.js';
+import { CauldronPreset } from './cauldron.js';
 import { DavexPreset } from './davex.js';
 import { HdHubPreset } from './hdhub.js';
 import { PenguPlayPreset } from './penguplay.js';
 import { BaguettioPreset } from './baguettio.js';
+import { IlCorsaroViolaPreset } from './ilCorsaroViola.js';
 import { Preset } from './index.js';
 
 let PRESET_LIST: string[] = [
@@ -100,6 +103,7 @@ let PRESET_LIST: string[] = [
   'mediafusion',
   'stremthruTorz',
   'stremthruStore',
+  'cauldron',
   'sootio',
   'zilean',
   'knaben',
@@ -119,6 +123,7 @@ let PRESET_LIST: string[] = [
   'nzbhydra',
   'stremio-gdrive',
   'jackettio',
+  'ilCorsaroViola',
   'peerflix',
   'orion',
   'torrents-db',
@@ -146,6 +151,7 @@ let PRESET_LIST: string[] = [
   'yastream',
   'streamasia',
   'xtream',
+  'm3u',
   'usa-tv',
   'usa-tv-next',
   'argentina-tv',
@@ -217,6 +223,8 @@ export class PresetManager {
         return TorboxAddonPreset;
       case 'jackettio':
         return JackettioPreset;
+      case 'ilCorsaroViola':
+        return IlCorsaroViolaPreset;
       case 'easynews':
         return EasynewsPreset;
       case 'easynewsPlus':
@@ -339,10 +347,14 @@ export class PresetManager {
         return NZBHydraPreset;
       case 'knaben':
         return KnabenPreset;
+      case 'cauldron':
+        return CauldronPreset;
       case 'library':
         return LibraryPreset;
       case 'eztv':
         return EztvPreset;
+      case 'm3u':
+        return M3uPreset;
       case 'xtream':
         return XtreamPreset;
       case 'therarbg':

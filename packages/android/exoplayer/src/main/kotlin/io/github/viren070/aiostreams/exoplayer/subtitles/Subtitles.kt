@@ -122,19 +122,24 @@ internal class Subtitles(
         view?.visibility = visibility
     }
 
+    fun setGpu(on: Boolean) = ass.setGpu(on)
+
     fun firstFrameShown() {
         started = true
     }
 
-    fun setStyle(look: SubtitleLook, forceMargins: Boolean) {
-        val next = SubtitleStyle(look, forceMargins)
+    fun setStyle(look: SubtitleLook, forceMargins: Boolean) = restyle(SubtitleStyle(look, forceMargins, style.hdr))
+
+    fun setHdr(hdr: Boolean) = restyle(style.copy(hdr = hdr))
+
+    private fun restyle(next: SubtitleStyle) {
         if (next == style) return
         val moved = next.looksLike(style)
         style = next
         ass.setStyle(next)
         val view = view ?: return
         if (moved) next.place(view) else next.applyTo(view)
-        if (shownCues.isNotEmpty()) view.setCues(shownCues.map(next::placed))
+        if (shownCues.isNotEmpty()) view.setCues(next.placed(shownCues))
     }
 
     fun stageLaidOut(width: Int, height: Int, video: Rect) = setStage(stage.copy(width = width, height = height, video = video))
@@ -200,7 +205,7 @@ internal class Subtitles(
     fun onCues(cues: List<Cue>) {
         if (text != null || external != null) return
         shownCues = cues
-        view?.setCues(cues.map(style::placed))
+        view?.setCues(style.placed(cues))
     }
 
     fun trim(positionUs: Long) = texts.trim(positionUs)
@@ -226,7 +231,7 @@ internal class Subtitles(
         val cues = text?.cuesAt(frameUs - delayUs) ?: return
         if (cues == shownCues) return
         shownCues = cues
-        view?.setCues(cues.map(style::placed))
+        view?.setCues(style.placed(cues))
     }
 
     private fun fontsMayLoad(bytes: Long) =

@@ -11,8 +11,8 @@ import {
 import { jf, type JellyfinRequestContext } from './context.js';
 
 /*
- * Simkl is linked per signed-in user: the account and its personas each have
- * their own link, except that a persona sharing the account's history shares
+ * Simkl is linked per signed-in user: the owner and its profiles each have
+ * their own link, except that a profile sharing the owner's history shares
  * its link too (that is what `ctx.watch` resolves to). Party guests and share
  * links never report playback, so they never reach Simkl.
  */
@@ -30,7 +30,7 @@ interface PendingLink {
 const pending = Cache.getInstance<string, PendingLink>('simkl-device', 1000);
 
 function keyOf(owner: SimklOwner): string {
-  return `${owner.uuid}:${owner.persona}`;
+  return `${owner.uuid}:${owner.profile}`;
 }
 
 function signedIn(

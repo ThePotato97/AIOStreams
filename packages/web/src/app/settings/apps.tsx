@@ -4,7 +4,6 @@ import { Trans } from '@lingui/react/macro';
 import { toast } from 'sonner';
 import { Select } from '@aiostreams/ui/select';
 import { Switch } from '@aiostreams/ui/switch';
-import { Textarea } from '@aiostreams/ui/textarea';
 import { Button } from '@aiostreams/ui/button';
 import { copyToClipboard } from '@aiostreams/ui/utils/clipboard';
 import {
@@ -12,32 +11,14 @@ import {
   SendReportDialog,
   withContext,
 } from '@/components/send-report';
-import { currentHost } from '@/lib/hosts';
 import {
-  openLogs,
-  requestDiagnostics,
-  applyLabel,
-  applyUpdate,
-  checkForUpdates,
-  updateStatus,
-  useUpdateState,
-} from '@/lib/hosts/shell';
-import {
-  checkDiscord,
-  openMpvConfig,
-  restartApp,
-  useDiscordStatus,
-  useVideoOutput,
+  currentHost,
+  type AppDiscord,
+  type AppUpdates,
   type DiscordStatus,
-} from '@/lib/hosts/shell/desktop';
-import {
-  addMpvShader,
-  readMpvConfig,
-  readMpvShaders,
-  removeMpvShader,
-  saveMpvConfig,
-} from '@/lib/hosts/shell/android';
-import { appBridge, type VideoOutput } from '@/lib/hosts/shell/bridge';
+  type Host,
+} from '@/lib/hosts';
+import { applyLabel, updateStatus } from '@/lib/hosts/shell/updates';
 import {
   settings,
   useSetting,
@@ -46,17 +27,16 @@ import {
 } from '@/lib/settings';
 import { useServerInfo } from '@/lib/jellyfin/server-info';
 import { SettingsCard, SettingsRow } from './_components/settings-card';
-import { onDevice, ShaderFilesRow } from './_components/common';
 
-function UpdatesCard() {
+function UpdatesCard({ updates }: { updates: AppUpdates }) {
   const [setting, setSetting] = useSetting(settings.app.updateChannel);
-  const update = useUpdateState();
+  const update = updates.useStatus();
   const channel =
     setting === 'installed' ? (update?.channel ?? 'stable') : setting;
   const busy = update?.state === 'checking' || update?.state === 'downloading';
   const button = 'w-full rounded-full sm:w-auto';
   return (
-    <SettingsCard name="updates" title={t`Updates`} description={onDevice()}>
+    <SettingsCard name="updates" title={t`Updates`} holds="local">
       <Select
         label={t`Channel`}
         help={t`Nightly builds come from every change, ahead of releases, and can break.`}
@@ -67,10 +47,10 @@ function UpdatesCard() {
         value={channel}
         onValueChange={(v) => setSetting(v as 'stable' | 'nightly')}
       />
-      <SettingsRow label={t`Status`} help={updateStatus(update)}>
+      <SettingsRow label={t`Status`} help={updateStatus(update, updates)}>
         {update?.state === 'ready' ? (
-          <Button intent="white" className={button} onClick={applyUpdate}>
-            {applyLabel()}
+          <Button intent="white" className={button} onClick={updates.apply}>
+            {applyLabel(updates)}
           </Button>
         ) : (
           <Button
@@ -78,7 +58,7 @@ function UpdatesCard() {
             className={button}
             loading={busy}
             disabled={update?.state === 'off'}
-            onClick={() => checkForUpdates(setting)}
+            onClick={() => updates.check(setting)}
           >
             <Trans>Check now</Trans>
           </Button>
@@ -142,18 +122,19 @@ function DiscordEventSwitch({ event }: { event: DiscordEvent }) {
   );
 }
 
-function DiscordCard() {
+function DiscordCard({ discord }: { discord: AppDiscord }) {
   const [events] = useSetting(settings.app.discordEvents);
   const any = Object.values(events).some(Boolean);
-  const status = useDiscordStatus();
+  const status = discord.useStatus();
   React.useEffect(() => {
-    if (any) checkDiscord();
-  }, [any]);
+    if (any) discord.check();
+  }, [any, discord]);
   return (
     <SettingsCard
       name="discord"
       title={t`Discord`}
-      description={t`What your Discord profile shows. Kept on this device.`}
+      description={t`What your Discord profile shows.`}
+      holds="device"
     >
       {DISCORD_EVENTS.map((event) => (
         <DiscordEventSwitch key={event} event={event} />
@@ -163,7 +144,7 @@ function DiscordCard() {
           <Button
             intent="gray-outline"
             className="w-full rounded-full sm:w-auto"
-            onClick={checkDiscord}
+            onClick={discord.check}
           >
             <Trans>Check now</Trans>
           </Button>
@@ -173,7 +154,7 @@ function DiscordCard() {
   );
 }
 
-export function AppSection() {
+export function AppSettingsSection() {
   const app = currentHost().settings;
   return (
     <SettingsCard>
@@ -190,101 +171,52 @@ export function AppSection() {
   );
 }
 
-const videoOutputs = (output: VideoOutput): { label: string; help: string } =>
-  ({
-    mpv: {
-      label: 'mpv',
-      help: t`mpv draws the video, with your mpv.conf and shaders.`,
-    },
-    system: {
-      label: t`System`,
-      help: t`macOS draws the video, using less power, and shows Dolby Vision itself. Shaders and mpv's picture options do not apply.`,
-    },
-    compatibility: {
-      label: t`Compatibility`,
-      help: t`The older way mpv draws, for Macs where the others fail. Some Dolby Vision videos show the wrong colours.`,
-    },
-  })[output];
-
-function VideoOutputRows() {
-  const [state, choose] = useVideoOutput();
-  if (!state?.outputs.length) return null;
+export function AppSection() {
+  const host = currentHost();
+  const server = useServerInfo();
   return (
     <>
-      <Select
-        label={t`Video output`}
-        help={videoOutputs(state.chosen).help}
-        options={state.outputs.map((value) => ({
-          value,
-          label: videoOutputs(value).label,
-        }))}
-        value={state.chosen}
-        onValueChange={(v) => choose(v as VideoOutput)}
-      />
-      {state.chosen !== state.running && (
-        <SettingsRow
-          label={t`Restart to switch`}
-          help={t`The video output changes when the app opens again.`}
-        >
-          <Button
-            intent="white"
-            className="w-full rounded-full sm:w-auto"
-            onClick={restartApp}
-          >
-            <Trans>Restart</Trans>
-          </Button>
-        </SettingsRow>
+      {host.renderer?.choose && (
+        <RendererCard
+          active={host.renderer.active}
+          choose={host.renderer.choose}
+        />
       )}
-    </>
-  );
-}
-
-export function DesktopSection() {
-  return (
-    <>
-      <UpdatesCard />
-      <DiscordCard />
-      <SettingsCard name="mpv" title="mpv">
-        <VideoOutputRows />
-        <SettingsRow
-          label={t`mpv configuration`}
-          help={t`mpv.conf, input.conf, scripts and shaders in this folder apply to the built-in mpv.`}
-        >
-          <Button
-            intent="gray-outline"
-            className="w-full rounded-full sm:w-auto"
-            onClick={openMpvConfig}
-          >
-            <Trans>Open folder</Trans>
-          </Button>
-        </SettingsRow>
-      </SettingsCard>
+      {host.updates && <UpdatesCard updates={host.updates} />}
+      {host.discord && <DiscordCard discord={host.discord} />}
       <SettingsCard name="troubleshooting" title={t`Troubleshooting`}>
-        <SettingsRow
-          label={t`Logs`}
-          help={t`What the app did each day, kept for a week.`}
-        >
-          <Button
-            intent="gray-outline"
-            className="w-full rounded-full sm:w-auto"
-            onClick={openLogs}
+        {host.openLogs && (
+          <SettingsRow
+            label={t`Logs`}
+            help={t`What the app did each day, kept for a week.`}
           >
-            <Trans>Open folder</Trans>
-          </Button>
-        </SettingsRow>
-        <DiagnosticsRow />
+            <Button
+              intent="gray-outline"
+              className="w-full rounded-full sm:w-auto"
+              onClick={host.openLogs}
+            >
+              <Trans>Open folder</Trans>
+            </Button>
+          </SettingsRow>
+        )}
+        {host.diagnostics && (server.reports || !host.tv) && (
+          <DiagnosticsRow diagnostics={host.diagnostics} />
+        )}
       </SettingsCard>
     </>
   );
 }
 
-function DiagnosticsRow() {
+function DiagnosticsRow({
+  diagnostics,
+}: {
+  diagnostics: NonNullable<Host['diagnostics']>;
+}) {
   const server = useServerInfo();
   const [sending, setSending] = React.useState(false);
   // eslint-disable-next-line lingui/no-unlocalized-strings -- the report's own header
   const header = server.version && `AIOStreams ${server.version}`;
   const button = 'w-full rounded-full sm:w-auto';
-  if (!server.reports && appBridge()?.tv) return null;
   return (
     <SettingsRow
       label={t`Report a problem`}
@@ -305,12 +237,12 @@ function DiagnosticsRow() {
           </Button>
         )}
         {/* Nothing to paste into on a TV. */}
-        {!appBridge()?.tv && (
+        {!currentHost().tv && (
           <Button
             intent="gray-outline"
             className={button}
             onClick={() =>
-              requestDiagnostics(header)
+              diagnostics(header)
                 .then((text) =>
                   copyToClipboard(withContext(text), {
                     onSuccess: () => toast.success(t`Diagnostics copied`),
@@ -326,97 +258,28 @@ function DiagnosticsRow() {
       </div>
       <SendReportDialog
         open={sending}
-        content={() => diagnosticsReport(header)}
+        content={() => diagnosticsReport(diagnostics, header)}
         onClose={() => setSending(false)}
       />
     </SettingsRow>
   );
 }
 
-export function AndroidSection() {
-  const [engine] = useSetting(settings.player.engine);
-  const [pip, setPip] = useSetting(settings.app.pip);
-  const [background, setBackground] = useSetting(settings.app.background);
-  const canPip = appBridge()?.pip !== false;
+function RendererCard({
+  active,
+  choose,
+}: {
+  active: boolean;
+  choose(own: boolean): void;
+}) {
   return (
-    <>
-      <UpdatesCard />
-      <SettingsCard
-        name="leaving-the-app"
-        title={t`Leaving the app`}
-        description={onDevice()}
-      >
-        {canPip && (
-          <Switch
-            side="right"
-            label={t`Picture-in-picture`}
-            help={t`Keeps the video playing in a small window when you leave the app.`}
-            value={pip}
-            onValueChange={setPip}
-          />
-        )}
-        <Switch
-          side="right"
-          label={t`Play in the background`}
-          help={
-            canPip
-              ? t`Keeps the sound going with the screen off, or when you leave without picture-in-picture.`
-              : t`Keeps the sound going with the screen off, or when you leave the app.`
-          }
-          value={background}
-          onValueChange={setBackground}
-        />
-      </SettingsCard>
-      {engine !== 'exoplayer' && <MpvConfigCard />}
-      <SettingsCard name="troubleshooting" title={t`Troubleshooting`}>
-        <DiagnosticsRow />
-      </SettingsCard>
-    </>
-  );
-}
-
-/** mpv.conf, written by the app and applied to what plays next. */
-function MpvConfigCard() {
-  const [text, setText] = React.useState<string | null>(null);
-  const [saving, setSaving] = React.useState(false);
-  React.useEffect(() => {
-    readMpvConfig().then(setText, () => setText(''));
-  }, []);
-  return (
-    <SettingsCard name="mpv" title="mpv">
-      <Textarea
-        label="mpv.conf"
-        help={t`Options for the built-in mpv, one per line, as mpv's manual lists them.`}
-        value={text ?? ''}
-        disabled={text === null}
-        onValueChange={setText}
-        rows={8}
-        spellCheck={false}
-        className="font-mono text-sm"
-      />
-      <Button
-        intent="gray-outline"
-        className="w-full rounded-full sm:w-auto"
-        loading={saving}
-        disabled={text === null}
-        onClick={() => {
-          setSaving(true);
-          saveMpvConfig(text ?? '')
-            .then(
-              () => toast.success(t`Saved`),
-              (e: Error) => toast.error(e.message)
-            )
-            .finally(() => setSaving(false));
-        }}
-      >
-        <Trans>Save</Trans>
-      </Button>
-      <ShaderFilesRow
-        help={t`GLSL shader files for the built-in mpv, applied in name order to what plays. Heavy ones can make video stutter.`}
-        accept=".glsl,.hook"
-        read={readMpvShaders}
-        add={addMpvShader}
-        remove={removeMpvShader}
+    <SettingsCard name="renderer" holds="local">
+      <Switch
+        side="right"
+        label={t`App's own renderer`}
+        help={t`Draws the app with its own renderer instead of the system's web view, which makes it faster throughout. The app restarts when you change this.`}
+        value={active}
+        onValueChange={choose}
       />
     </SettingsCard>
   );

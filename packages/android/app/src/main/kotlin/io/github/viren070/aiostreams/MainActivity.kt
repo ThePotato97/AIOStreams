@@ -20,6 +20,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.Formatter
+import android.util.Base64
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -41,16 +42,20 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import io.github.viren070.aiostreams.bridge.AppBridge
 import io.github.viren070.aiostreams.bridge.AppIdentity
-import io.github.viren070.aiostreams.bridge.WebApp
+import io.github.viren070.aiostreams.bridge.Page
 import io.github.viren070.aiostreams.downloads.DownloadChannel
 import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.mpv.MpvEngine
+import io.github.viren070.aiostreams.natives.EngineHost
 import io.github.viren070.aiostreams.playback.Change
 import io.github.viren070.aiostreams.playback.PlayerChannel
 import io.github.viren070.aiostreams.playback.PlayerProtocol
+import io.github.viren070.aiostreams.renderer.RendererChoice
+import io.github.viren070.aiostreams.renderer.RendererPage
 import io.github.viren070.aiostreams.playback.Sound
+import io.github.viren070.aiostreams.playback.VideoOutcome
+import io.github.viren070.aiostreams.playback.VideoRequest
 import `is`.xyz.mpv.AudioEncoder
 import java.io.File
 import java.util.UUID
@@ -68,8 +73,7 @@ import kotlinx.serialization.json.put
 
 /** The video beneath, the page over it, and the bridge between them. */
 class MainActivity : ComponentActivity() {
-    private lateinit var web: AppWebView
-    private lateinit var bridge: AppBridge
+    private lateinit var page: Page
     private lateinit var playback: Playback
     private lateinit var player: PlayerChannel
     private lateinit var downloads: DownloadChannel
@@ -78,9 +82,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var mini: MiniPlayer
     private lateinit var focus: AudioFocus
     private lateinit var passthrough: Passthrough
-    private val youtube = YouTube { message -> runOnUiThread { bridge.send(message) } }
+    private val youtube = YouTube { message -> runOnUiThread { page.send(message) } }
     private lateinit var controller: ListenableFuture<MediaController>
     private val screen = PlayerWindow(this)
+    private val renderer by lazy { RendererChoice(this, byDefault = onTv()) { webViewUsable(this) } }
     private val levels by lazy { Levels(this) }
     private val watchNext by lazy { WatchNext(this) }
     private val trustedRoots by lazy { MpvEngine.trustedRoots(this).toByteArray() }
@@ -102,15 +107,17 @@ class MainActivity : ComponentActivity() {
     /** `aiostreams://` links, held until the page listens. */
     private val links = ArrayDeque<String>()
     private var linksReady = false
+    /** Videos other apps asked this one to play, by address, until the page is done with them. */
+    private val requests = mutableMapOf<String, VideoRequest>()
     private var picked: ValueCallback<Array<Uri>>? = null
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         picked?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(it.resultCode, it.data))
         picked = null
     }
-    private val voice = Voice(this) { bridge.send(it) }
+    private val voice = Voice(this) { page.send(it) }
     private lateinit var frameRates: FrameRateMatch
     /** False when onCreate only showed the outdated WebView message. */
-    private val started get() = ::bridge.isInitialized
+    private val started get() = ::page.isInitialized
     /** The page's renderer ended, leaving a web view that can't be used. */
     private var pageGone = false
     private var splash: View? = null
@@ -120,35 +127,39 @@ class MainActivity : ComponentActivity() {
         setTheme(R.style.Theme_AIOStreams)
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) splashScreen.setOnExitAnimationListener { it.remove() }
-        if (!webViewUsable(this)) return setContentView(outdatedWebView(this))
+        if (renderer.chosen && renderer.keepsFailing { Crashes.crashed(this, it) }) stopUsingRenderer()
+        val own = renderer.chosen
+        if (!own && !webViewUsable(this)) return setContentView(outdatedWebView(this))
         // The page is dark whatever the system's theme, so the bars keep light icons.
         val dark = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { true }
         enableEdgeToEdge(dark, dark)
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG || BuildConfig.INSPECTABLE)
+        // Even this starts the WebView's own process.
+        if (!own) WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG || BuildConfig.INSPECTABLE)
 
         playback = Playback(this) { engine ->
-            if (::bridge.isInitialized) bridge.send(buildJsonObject {
+            if (::page.isInitialized) page.send(buildJsonObject {
                 put("type", "player-engine")
                 put("name", engine)
             })
         }
         // Edge to edge: the page keeps clear of the system bars with its own safe-area insets.
-        web = AppWebView(this, onTv())
+        val thumbnail = { path: String -> if (::player.isInitialized) player.thumbnail(path) else null }
+        page = if (own) {
+            RendererPage(this, ::chooseFiles, players::open, ::onRendererFailed, thumbnail)
+        } else {
+            val devUrl = BuildConfig.WEB_URL.ifEmpty { null }
+            WebViewPage(this, onTv(), devUrl, ::chooseFiles, players::open, ::onRendererGone, thumbnail)
+        }
         val splash = View(this).apply { setBackgroundResource(R.drawable.splash) }
         this.splash = splash
         setContentView(FrameLayout(this).apply {
             addView(playback.stage, MATCH_PARENT, MATCH_PARENT)
-            addView(web, MATCH_PARENT, MATCH_PARENT)
+            addView(page.view, MATCH_PARENT, MATCH_PARENT)
             addView(splash, MATCH_PARENT, MATCH_PARENT)
         })
-        mini = MiniPlayer(playback.stage, web, send = { bridge.send(it) }) { playback.subtitlesShown = it }
-
-        val app = WebApp(BuildConfig.WEB_URL.ifEmpty { null })
-        app.configure(web, ::chooseFiles, players::open, ::onRendererGone) { path ->
-            if (::player.isInitialized) player.thumbnail(path) else null
-        }
+        mini = MiniPlayer(playback.stage, page) { playback.subtitlesShown = it }
         val queue = Downloads.queue(this)
-        queue.send = { message -> runOnUiThread { bridge.send(message) } }
+        queue.send = { message -> runOnUiThread { page.send(message) } }
         downloads = DownloadChannel(queue, onAdd = { askForNotifications() })
         frameRates = FrameRateMatch(
             this,
@@ -158,13 +169,17 @@ class MainActivity : ComponentActivity() {
                 playing
             },
             resume = { player.change(Change(paused = false)) },
+            hasFile = { player.hasFile },
         )
         passthrough = Passthrough(this) { player.outputChanged() }
         player = PlayerChannel(
             playback.engine,
-            send = { bridge.send(it) },
+            send = { page.send(it) },
             isLocal = queue::isLocal,
+            requested = requests::get,
+            leftRequested = ::leftRequested,
             subtitles = File(cacheDir, "subtitles"),
+            fontFile = { MpvEngine.subtitleFont(this, it) },
             beforeLoad = { playback.beforeLoad(player) },
             fallBack = { playback.fallBack(player) },
             frameRate = frameRates::match,
@@ -178,13 +193,15 @@ class MainActivity : ComponentActivity() {
             deviceId(),
             onTv(),
             voice.available,
-            PictureInPicture.supported(this),
-            miniPlayer = true,
+            PlayerProtocol.declaration(onTv(), PictureInPicture.supported(this)),
             gamepadButtons = true,
             hours24 = DateFormat.is24HourFormat(this),
+            torrents = true,
+            usenet = true,
         )
-        bridge = AppBridge(web, app.origins, identity, ::onMessage)
-        updater = Updater(this, ::askForNotifications) { bridge.send(it) }
+        Engines.send = { json -> runOnUiThread { page.send(json) } }
+        Engines.start(this)
+        updater = Updater(this, ::askForNotifications) { page.send(it) }
         pip = PictureInPicture(this, playback.stage)
         focus = AudioFocus(
             this,
@@ -193,6 +210,7 @@ class MainActivity : ComponentActivity() {
             expectedDrop = frameRates::relinking,
         )
         player.start()
+        OpenedVideos.playing = player::outcome
         player.session.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) = onPlayerChanged()
         })
@@ -205,21 +223,25 @@ class MainActivity : ComponentActivity() {
         // A recreated activity has handled the link it was started with.
         if (savedInstanceState == null) receiveLink(intent)
         getSystemService(NotificationManager::class.java).cancel(UpdatedReceiver.NOTIFICATION)
-        web.loadUrl(app.startUrl)
+        if (own) {
+            AppLog.i("page", "shown by the app's own renderer")
+            renderer.starting()
+        }
+        page.start(identity, renderer.takeStorage(), ::onMessage)
 
         // The page's own Back closes what is open, leaves the player and goes back, and
         // says `exit` on its first page.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    bridge.connected -> bridge.send(buildJsonObject { put("type", "back") })
-                    web.canGoBack() -> web.goBack()
+                    page.connected -> page.send(buildJsonObject { put("type", "back") })
+                    page.goBack() -> Unit
                     else -> finish()
                 }
             }
 
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                bridge.send(buildJsonObject {
+                page.send(buildJsonObject {
                     put("type", "back-gesture")
                     put("event", "start")
                     put("fromRight", backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
@@ -227,7 +249,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                bridge.send(buildJsonObject {
+                page.send(buildJsonObject {
                     put("type", "back-gesture")
                     put("event", "move")
                     put("progress", backEvent.progress)
@@ -235,7 +257,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun handleOnBackCancelled() {
-                bridge.send(buildJsonObject {
+                page.send(buildJsonObject {
                     put("type", "back-gesture")
                     put("event", "cancel")
                 })
@@ -244,20 +266,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onMessage(type: String, message: JsonObject) {
+        // Loaded, so its storage can be read; it stays under the splash until it moves.
+        if (renderer.moveDue) return chooseRenderer(true)
         if (player.handle(type, message) || downloads.handle(type, message) || updater.handle(type, message)) return
+        if (toEngine(type, message)) return
         when (type) {
-            "app-info" -> bridge.send(buildJsonObject {
+            "app-info" -> page.send(buildJsonObject {
                 put("type", "app-info")
                 put("app", BuildConfig.VERSION_NAME)
                 put("platform", "android")
                 put("mpv", playback.engine.property("mpv-version"))
                 put("ffmpeg", playback.engine.property("ffmpeg-version"))
+                put("engine", EngineHost.version())
                 put("player", playback.engine.description)
                 put("ac3Encoder", AudioEncoder.has("ac3"))
+                put("renderer", renderer.chosen)
             })
+            "renderer" -> chooseRenderer(message["own"]?.jsonPrimitive?.booleanOrNull == true)
             "fullscreen" -> setFullscreen(message["value"]?.jsonPrimitive?.booleanOrNull ?: !screen.fullscreen)
             "pip" -> pip.enter()
-            "levels" -> bridge.send(buildJsonObject {
+            "levels" -> page.send(buildJsonObject {
                 put("type", "levels")
                 put("volume", levels.volume)
                 put("brightness", levels.brightness)
@@ -285,7 +313,10 @@ class MainActivity : ComponentActivity() {
             }
             "player-engine" -> message["name"]?.jsonPrimitive?.contentOrNull?.let { playback.choose(it, player) }
             "player-retry" -> message["name"]?.jsonPrimitive?.contentOrNull?.let { playback.retry(it, player) }
-            "player-frame" -> runOnUiThread { mini.place(message) }
+            "player-frame" -> runOnUiThread {
+                mini.place(message)
+                frameRates.framed = message["frame"] is JsonObject
+            }
             // A TV would blank to switch modes.
             "player-controls" -> if (!onTv()) {
                 message["shown"]?.jsonPrimitive?.booleanOrNull?.let { runOnUiThread { frameRates.controls(it) } }
@@ -308,7 +339,7 @@ class MainActivity : ComponentActivity() {
                 message["request"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 message["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             )
-            "keyboard-completions" -> web.showCompletions(
+            "keyboard-completions" -> page.showCompletions(
                 (message["items"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
             )
             "watch-next" -> watchNext.publish((message["items"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty())
@@ -341,6 +372,10 @@ class MainActivity : ComponentActivity() {
                 (playback.engine as? MpvEngine)?.reloadShaders()
                 sendMpvShaders()
             }
+            "subtitle-font" -> keepSubtitleFont(
+                message["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                message["data"]?.jsonPrimitive?.contentOrNull,
+            )
             "diagnostics" -> {
                 val web = message["web"]?.jsonPrimitive?.contentOrNull
                 val server = message["server"]?.jsonPrimitive?.contentOrNull
@@ -348,7 +383,7 @@ class MainActivity : ComponentActivity() {
                 Thread {
                     val text = diagnostics(this, playback.engine, web, server)
                     runOnUiThread {
-                        bridge.send(buildJsonObject {
+                        page.send(buildJsonObject {
                             put("type", "diagnostics")
                             put("text", text)
                         })
@@ -357,12 +392,12 @@ class MainActivity : ComponentActivity() {
             }
             "licenses" -> Thread {
                 val answer = Licenses.answer(this)
-                runOnUiThread { bridge.send(answer) }
+                runOnUiThread { page.send(answer) }
             }.start()
             "crash-report" -> Thread {
                 val report = runCatching { Crashes.last(this) }.getOrNull()
                 runOnUiThread {
-                    bridge.send(buildJsonObject {
+                    page.send(buildJsonObject {
                         put("type", "crash-report")
                         if (report != null) {
                             put("at", report.at)
@@ -421,6 +456,26 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    private fun keepSubtitleFont(name: String, data: String?) {
+        Thread {
+            val kept = runCatching {
+                val bytes = data?.let { Base64.decode(it, Base64.DEFAULT) }
+                require((bytes?.size ?: 0) <= MAX_FONT_BYTES) { "$name is too big" }
+                MpvEngine.keepSubtitleFont(this, name, bytes)
+            }
+            kept.exceptionOrNull()?.let { AppLog.w("subtitle-font", "keeping $name", it) }
+            val answer = buildJsonObject {
+                if (kept.isSuccess) {
+                    put("type", "subtitle-font")
+                } else {
+                    put("type", "error")
+                    put("message", "subtitle font: ${kept.exceptionOrNull()?.message}")
+                }
+            }
+            runOnUiThread { page.send(answer) }
+        }.start()
+    }
+
     private fun chooseDownloadFolder() {
         val folders = Downloads.folders(this)
         if (folders.isEmpty()) return
@@ -474,7 +529,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiveLink(intent: Intent?) {
+        if (intent?.action == OpenVideoActivity.ACTION_PLAY) {
+            OpenVideoActivity.requestOf(this, intent)?.let(::play)
+            return
+        }
         intent?.data?.takeIf { it.scheme == "aiostreams" }?.let { receiveLink(it.toString()) }
+    }
+
+    private fun play(request: VideoRequest) {
+        requests[request.url] = request
+        val link = StringBuilder("aiostreams://open?url=").append(Uri.encode(request.url))
+        request.title?.let { link.append("&name=").append(Uri.encode(it)) }
+        if (request.startMs > 0) link.append("&start=").append(request.startMs)
+        link.append("&request=").append(Uri.encode(request.id))
+        receiveLink(link.toString())
+    }
+
+    private fun leftRequested(request: VideoRequest, outcome: VideoOutcome, closed: Boolean) {
+        requests.remove(request.url, request)
+        OpenedVideos.leave(request.id, outcome)
+        // The asking app shows again, unless another app's video takes over or this one plays on in the mini player.
+        val back = closed && requests.isEmpty() && !mini.framed
+        if (back && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) moveTaskToBack(true)
     }
 
     private fun receiveLink(url: String) {
@@ -484,7 +560,7 @@ class MainActivity : ComponentActivity() {
 
     private fun sendLinks() {
         while (linksReady && links.isNotEmpty()) {
-            bridge.send(buildJsonObject {
+            page.send(buildJsonObject {
                 put("type", "link")
                 put("url", links.removeFirst())
             })
@@ -496,19 +572,19 @@ class MainActivity : ComponentActivity() {
         players.save(outState)
     }
 
-    private fun sendMpvConfig() = bridge.send(buildJsonObject {
+    private fun sendMpvConfig() = page.send(buildJsonObject {
         put("type", "mpv-config")
         put("text", MpvEngine.configFile(this@MainActivity).takeIf { it.exists() }?.readText().orEmpty())
     })
 
-    private fun sendMpvShaders() = bridge.send(buildJsonObject {
+    private fun sendMpvShaders() = page.send(buildJsonObject {
         put("type", "mpv-shaders")
         put("names", JsonArray(MpvEngine.shaders(this@MainActivity).map { JsonPrimitive(it.name) }))
     })
 
     private fun setFullscreen(on: Boolean) {
         screen.setFullscreen(on)
-        bridge.send(buildJsonObject {
+        page.send(buildJsonObject {
             put("type", "fullscreen")
             put("value", on)
         })
@@ -518,12 +594,18 @@ class MainActivity : ComponentActivity() {
     private fun chooseFiles(multiple: Boolean, callback: ValueCallback<Array<Uri>>) {
         picked?.onReceiveValue(null)
         picked = callback
-        val intent = Intent(Intent.ACTION_GET_CONTENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+        val intent = { action: String ->
+            Intent(action)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+        }
+        val open = intent(Intent.ACTION_OPEN_DOCUMENT)
+        // Some TVs' file managers hang on GET_CONTENT, and a TV without one has a stub for OPEN_DOCUMENT that cancels.
+        val canOpen = packageManager.queryIntentActivities(open, 0)
+            .any { it.activityInfo.packageName != TV_STUBS }
         try {
-            pickFiles.launch(intent)
+            pickFiles.launch(if (canOpen) open else intent(Intent.ACTION_GET_CONTENT))
         } catch (_: ActivityNotFoundException) {
             picked = null
             callback.onReceiveValue(null)
@@ -531,7 +613,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val buttons = GamepadButtons { input, down ->
-        bridge.send(buildJsonObject {
+        page.send(buildJsonObject {
             put("type", "gamepad")
             put("input", input)
             put("down", down)
@@ -553,6 +635,10 @@ class MainActivity : ComponentActivity() {
         notifications.launch(permission)
     }
 
+    private fun toEngine(type: String, message: JsonObject) =
+        (type.startsWith("stream-") || type.startsWith("torrent-") || type.startsWith("engine-")) &&
+        EngineHost.send(message.toString())
+
     /** Kept by the app, as the page's storage goes with the address it loads from. */
     private fun onTv() =
         getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
@@ -573,10 +659,27 @@ class MainActivity : ComponentActivity() {
     private fun onRendererGone(crashed: Boolean) {
         val shown = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         Crashes.rendererGone(this, crashed, shown)
+        replacePage()
+    }
+
+    private fun replacePage() {
         pageGone = true
-        bridge.close()
-        (web.parent as? ViewGroup)?.removeView(web)
-        if (shown) recreate()
+        page.close()
+        (page.view.parent as? ViewGroup)?.removeView(page.view)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) recreate()
+    }
+
+    private fun chooseRenderer(own: Boolean) = runOnUiThread { renderer.choose(own, page, ::replacePage) }
+
+    private fun onRendererFailed(reason: String) {
+        AppLog.e("renderer", reason)
+        stopUsingRenderer()
+        replacePage()
+    }
+
+    private fun stopUsingRenderer() {
+        renderer.giveUp()
+        Toast.makeText(this, R.string.renderer_gave_up, Toast.LENGTH_LONG).show()
     }
 
     override fun onStart() {
@@ -605,7 +708,7 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         mini.pictureInPicture(isInPictureInPictureMode)
-        bridge.send(buildJsonObject {
+        page.send(buildJsonObject {
             put("type", "pip")
             put("value", isInPictureInPictureMode)
         })
@@ -619,6 +722,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (!started) return
+        if (renderer.chosen) renderer.worked()
         val background = player.session.item?.background == true
         if (!isChangingConfigurations && !isInPictureInPictureMode && !background) player.change(Change(paused = true))
         noteDoing()
@@ -629,17 +733,20 @@ class MainActivity : ComponentActivity() {
         updater.release()
         voice.release()
         Downloads.queue(this).send = null
+        Engines.send = null
         MediaController.releaseFuture(controller)
         PlaybackService.player = null
         focus.release()
         passthrough.release()
         youtube.release()
         playback.engine.release()
-        web.destroy()
+        page.destroy()
         super.onDestroy()
     }
 
     private companion object {
+        const val TV_STUBS = "com.android.tv.frameworkpackagestubs"
         const val MAX_PAGE_TEXT = 4000
+        const val MAX_FONT_BYTES = 20 shl 20
     }
 }

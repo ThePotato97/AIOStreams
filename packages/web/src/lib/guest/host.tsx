@@ -52,8 +52,11 @@ export function useGuestPublication() {
                 itemId: entry.item.id,
                 title: partyItemTitle(entry.item),
                 filename: entry.item.version?.filename,
+                // A link from search plays outside any title, so has no version to name.
                 sourceId:
-                  now?.itemId === entry.item.id ? now.sourceId : undefined,
+                  now && 'itemId' in now && now.itemId === entry.item.id
+                    ? now.sourceId
+                    : undefined,
               },
             ]
           : []

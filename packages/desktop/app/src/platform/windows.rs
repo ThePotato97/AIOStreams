@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use super::small::{Small, event};
 use aiostreams_desktop_core::bridge::{Outbound, VideoFrame};
 use aiostreams_desktop_core::mpv::Mpv;
+use aiostreams_desktop_core::upscale::DisplayProbe;
 use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::platform::windows::{IconExtWindows, WindowExtWindows};
 use tao::window::{Icon, Window};
@@ -18,8 +19,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SSHORTTIME};
 use windows_sys::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, CreateRoundRectRgn, GetMonitorInfoW, GetStockObject, MONITOR_DEFAULTTONEAREST,
-    MONITORINFO, MonitorFromWindow, SetWindowRgn,
+    BLACK_BRUSH, CreateRoundRectRgn, GetMonitorInfoW, GetStockObject, HMONITOR,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, SetWindowRgn,
 };
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
@@ -41,13 +42,16 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, FindWindowExW, FindWindowW, GetClientRect, GetCursorPos,
-    GetParent, GetWindowRect, HWND_BOTTOM, HWND_MESSAGE, HWND_TOP, IsIconic, KillTimer,
-    MB_ICONERROR, MB_OK, MessageBoxW, RegisterClassW, SMTO_ABORTIFHUNG, SW_RESTORE, SW_SHOWNORMAL,
-    SWP_NOACTIVATE, SWP_NOSIZE, SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, WM_CAPTURECHANGED, WM_COPYDATA, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_SIZING, WM_TIMER, WMSZ_BOTTOM, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WNDCLASSW, WS_CHILD,
-    WS_VISIBLE,
+    GetParent, GetWindowRect, HWND_BOTTOM, HWND_MESSAGE, HWND_TOP, IsIconic, IsZoomed, KillTimer,
+    MB_ICONERROR, MB_OK, MessageBoxW, NCCALCSIZE_PARAMS, RegisterClassW, RemovePropW,
+    SMTO_ABORTIFHUNG, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SendMessageTimeoutW,
+    SetForegroundWindow, SetPropW, SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED,
+    WM_COPYDATA, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_SIZING, WM_TIMER,
+    WMSZ_BOTTOM, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WNDCLASSW, WS_CHILD, WS_VISIBLE,
 };
+
+mod super_resolution;
+pub use super_resolution::{check_super_resolution, super_resolution};
 
 /// The id on the Start menu shortcut Velopack makes, which gives the system's
 /// media controls the app's name and icon.
@@ -496,18 +500,33 @@ impl VideoSurface {
     }
 }
 
-/// The screen the window is on, less the taskbar, in physical pixels.
-pub fn work_area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+/// Page pixels to the window's, which the user's text size scales along with the screen's.
+pub fn page_scale(webview: &wry::WebView) -> Option<f64> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
+    use windows::core::Interface;
+    use wry::WebViewExtWindows;
+    let controller = webview
+        .controller()
+        .cast::<ICoreWebView2Controller3>()
+        .ok()?;
+    let mut scale = 0.0;
+    unsafe { controller.RasterizationScale(&mut scale) }.ok()?;
+    (scale > 0.0).then_some(scale)
+}
+
+fn monitor_area(monitor: HMONITOR) -> Option<RECT> {
     // SAFETY: MONITORINFO is plain data, which the call fills.
-    let area = unsafe {
-        let monitor = MonitorFromWindow(window.hwnd() as HWND, MONITOR_DEFAULTTONEAREST);
+    unsafe {
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(monitor, &mut info) == 0 {
-            return None;
-        }
-        info.rcWork
-    };
+        (GetMonitorInfoW(monitor, &mut info) != 0).then_some(info.rcWork)
+    }
+}
+
+/// The screen the window is on, less the taskbar, in physical pixels.
+pub fn work_area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    let monitor = unsafe { MonitorFromWindow(window.hwnd() as HWND, MONITOR_DEFAULTTONEAREST) };
+    let area = monitor_area(monitor)?;
     Some((
         PhysicalPosition::new(area.left, area.top),
         PhysicalSize::new(
@@ -588,6 +607,50 @@ fn fit_aspect(hwnd: HWND, rect: &mut RECT, edge: u32, aspect: f64) {
     }
 }
 
+const MAXIMIZED_SUBCLASS: usize = 2;
+
+/// Keeps an auto-hidden taskbar reachable over a window that covers the screen.
+const NOT_FULLSCREEN: &str = "NonRudeHWND";
+
+/// tao ends a maximized window a line short of an auto-hidden taskbar.
+pub fn fill_when_maximized(window: &Window) {
+    unsafe {
+        SetWindowSubclass(
+            window.hwnd() as HWND,
+            Some(maximized_proc),
+            MAXIMIZED_SUBCLASS,
+            0,
+        );
+    }
+}
+
+unsafe extern "system" fn maximized_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if msg != WM_NCCALCSIZE || wparam == 0 {
+        return result;
+    }
+    let name = wide(NOT_FULLSCREEN);
+    if unsafe { IsZoomed(hwnd) } == 0 {
+        unsafe { RemovePropW(hwnd, name.as_ptr()) };
+        return result;
+    }
+    unsafe { SetPropW(hwnd, name.as_ptr(), 1 as HANDLE) };
+    // SAFETY: a nonzero wparam makes the lparam NCCALCSIZE_PARAMS.
+    let content = unsafe { &mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0] };
+    let monitor = unsafe { MonitorFromRect(content, MONITOR_DEFAULTTONEAREST) };
+    if let Some(area) = monitor_area(monitor) {
+        *content = area;
+    }
+    result
+}
+
 /// The exe's own icon, embedded by build.rs.
 pub fn window_icon() -> Option<Icon> {
     Icon::from_resource(1, None).ok()
@@ -603,6 +666,8 @@ pub fn mpv_options(video: &VideoSurface) -> Vec<(&'static str, String)> {
         // Atmos objects go to Windows' spatial audio; the spatial output refuses anything else,
         // which wasapi then plays.
         ("ao", "wasapi_spatial,wasapi".into()),
+        // mpv's default lets picture subtitles reach 1000 nits on an HDR screen.
+        ("image-subs-hdr-peak", "sdr".into()),
     ]
 }
 
@@ -653,6 +718,10 @@ fn spatial_objects(device: &str) -> bool {
     })
     .join()
     .unwrap_or(false)
+}
+
+pub fn display_probe(video: &VideoSurface) -> Option<DisplayProbe> {
+    super_resolution::display_probe(video.hwnd)
 }
 
 /// mpv keeps the display on itself, as the video is its own window.

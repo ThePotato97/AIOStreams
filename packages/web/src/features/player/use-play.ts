@@ -8,7 +8,11 @@ import { externalReturnUrl } from '@/lib/playback/external-return';
 import { chosenPlayer, playerLink } from '@/lib/playback/player-choice';
 import { checkPlayable } from '@/lib/playback/check';
 import { directUrl } from '@/lib/playback/stream';
-import { subtitleUrl, textSubtitles } from '@/lib/subtitles/tracks';
+import {
+  preferredSubtitle,
+  subtitleUrl,
+  textSubtitles,
+} from '@/lib/subtitles/tracks';
 import { useSession } from '@/lib/jellyfin/session';
 import {
   subtitleLanguages,
@@ -49,12 +53,24 @@ function useOpenLink() {
       .filter((s) => !languages.length || rank(s.Language) >= 0)
       .sort((a, b) => rank(a.Language) - rank(b.Language))
       .slice(0, MAX_EXTERNAL_SUBTITLES)
-      .map((s) => subtitleUrl(client, s, { original: true }))
+      .map((s) => subtitleUrl(client, s, { format: 'original' }))
       .filter((u): u is string => !!u);
+    const preferred = preferredSubtitle(
+      textSubtitles(source).filter((s) => s.DeliveryUrl),
+      prefs
+    );
+    const srt = preferred && subtitleUrl(client, preferred, { format: 'srt' });
     window.location.href = playerLink(
       template,
       directUrl(client, item.Id!, source),
-      { startMs, title: fullTitle(item), returnUrl, filename, subtitles }
+      {
+        startMs,
+        title: fullTitle(item),
+        returnUrl,
+        filename,
+        subtitles,
+        srt: srt ?? undefined,
+      }
     );
     return !!returnUrl;
   };
@@ -107,8 +123,9 @@ export function usePlay() {
     }
     const player = chosenPlayer();
     if (player.kind === 'link') {
+      // The link carries the subtitles.
       const info = await queryClient
-        .fetchQuery(infoOptions(item.Id!, source.Id))
+        .fetchQuery(infoOptions(item.Id!, source.Id, { addonSubtitles: true }))
         .catch(() => undefined);
       const named = playableSources(info).find((s) => s.Id === source.Id);
       if (!openLink(player.template, item, named ?? source, startMs))

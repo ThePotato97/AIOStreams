@@ -26,8 +26,8 @@ import {
   useConfirmationDialog,
 } from '@aiostreams/ui/shared/confirmation-dialog';
 import { UserAvatar } from '@/components/user-avatar';
+import { tvLayout } from '@/lib/device';
 import { JellyfinClient } from '@/lib/jellyfin/client';
-import { currentHost } from '@/lib/hosts';
 import { readCredentials } from '@/lib/jellyfin/credentials';
 import { endSession } from '@/lib/jellyfin/session';
 import {
@@ -36,6 +36,7 @@ import {
   forgetServer,
   savedServers,
   serverAddress,
+  setOnPicker,
   type SavedServer,
   type ServerStatus,
 } from '@/lib/jellyfin/servers';
@@ -48,6 +49,7 @@ import {
   RISE,
   Screen,
   SPRING,
+  TILE,
   useShake,
 } from '@/app/sign-in/page';
 
@@ -119,11 +121,6 @@ function AddServer({
     </form>
   );
 }
-
-const TILE = {
-  hidden: { opacity: 0, y: 14, scale: 0.96 },
-  shown: { opacity: 1, y: 0, scale: 1 },
-};
 
 /** Wraps, as configurations on one host differ only at the end. */
 function Address({ base }: { base: string }) {
@@ -236,7 +233,18 @@ function ServerCard({
   });
   const { name, logo } = check.data?.label ?? server;
   const status = check.data?.status;
+  const [onPicker, setPicker] = React.useState(server.onPicker !== false);
   const actions = [
+    {
+      label: onPicker
+        ? t`Leave off the profile picker`
+        : t`Show on the profile picker`,
+      run: () => {
+        setOnPicker(server.base, !onPicker);
+        setPicker(!onPicker);
+      },
+      className: undefined,
+    },
     ...(status?.kind === 'signed-in'
       ? [{ label: t`Sign out`, run: onSignOut, className: undefined }]
       : []),
@@ -272,7 +280,7 @@ function ServerCard({
       data-ui="server"
       className="relative w-full sm:w-72"
     >
-      {currentHost().tv ? (
+      {tvLayout() ? (
         // A remote can't reach a button inside the card; a held Select opens this.
         <ContextMenu modal={false}>
           <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
@@ -347,6 +355,7 @@ function ServerList({
       </h1>
       <motion.ul
         data-ui="servers"
+        data-nav-start
         className="flex flex-wrap justify-center gap-4"
         initial="hidden"
         animate="shown"

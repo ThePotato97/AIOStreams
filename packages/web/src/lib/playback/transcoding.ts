@@ -258,7 +258,7 @@ export function transcodingEngine(
         const picks = chooseTracks(
           tracks,
           next.subtitles,
-          { audio: first ? idOf(first) : null, subtitle: null },
+          first ? idOf(first) : null,
           next.prefs,
           next.source,
           false
@@ -293,6 +293,11 @@ export function transcodingEngine(
         burned = null;
         wanted = id;
         reopen();
+      },
+      setSubtitles(subtitles) {
+        // Each conversion opens with them too.
+        if (file) file = { ...file, subtitles };
+        engine.setSubtitles(subtitles);
       },
       // Pictures would come from the conversion, not the file.
       thumbnails: undefined,

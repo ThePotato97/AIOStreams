@@ -10,48 +10,73 @@ const TARGET_HOLD_MS = 2000;
 /** Within this of the target, the player has got there. */
 const ARRIVED_MS = 1500;
 
-/** `idle` once left alone, `hidden` once put away. */
+/** `idle` once input stops, whatever the controls do. */
 export interface Rest {
+  shown: Live<boolean>;
   idle: Live<boolean>;
-  hidden: Live<boolean>;
   wake(): void;
-  /** Keeps the controls hidden until the next input, even while paused. */
+  /** Input that puts them away until the next. */
   hide(): void;
-  /** Brings forward the controls going idle, without showing them. */
+  /** Ends their wait once the pointer leaves the window. */
+  leave(): void;
+  /** Input that leaves them as they are. */
+  stir(): void;
+  /** Puts them away after `after`, sooner than their own wait. */
   soon(after: number): void;
-  /** Set while they show only until `soon` hides them. */
+  /** Set while they show only until `soon` puts them away. */
   brief: { current: boolean };
 }
 
-export function useIdle(ms: number): Rest {
+/** `pinned` keeps the controls up past their wait, until it no longer holds. */
+export function useIdle(ms: number, pinned: () => boolean): Rest {
+  const keep = useLatest(pinned);
   const [rest] = React.useState(() => {
+    const shown = createLive(true);
     const idle = createLive(false);
-    const hidden = createLive(false);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let away: ReturnType<typeof setTimeout> | undefined;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
     const brief = { current: false };
+    const putAwayIn = (after: number) => {
+      clearTimeout(away);
+      away = setTimeout(() => {
+        if (keep.current()) putAwayIn(ms);
+        else shown.set(false);
+      }, after);
+    };
+    const stir = () => {
+      idle.set(false);
+      clearTimeout(quiet);
+      quiet = setTimeout(() => idle.set(true), ms);
+    };
     return {
+      shown,
       idle,
-      hidden,
       brief,
+      stir,
       wake() {
-        idle.set(false);
-        hidden.set(false);
-        clearTimeout(timer);
+        shown.set(true);
         brief.current = false;
-        timer = setTimeout(() => idle.set(true), ms);
+        putAwayIn(ms);
+        stir();
       },
       hide() {
-        clearTimeout(timer);
+        clearTimeout(away);
         brief.current = false;
-        idle.set(true);
-        hidden.set(true);
+        shown.set(false);
+        stir();
+      },
+      leave() {
+        brief.current = false;
+        putAwayIn(0);
       },
       soon(after: number) {
-        clearTimeout(timer);
         brief.current = true;
-        timer = setTimeout(() => idle.set(true), after);
+        putAwayIn(after);
       },
-      stop: () => clearTimeout(timer),
+      stop: () => {
+        clearTimeout(away);
+        clearTimeout(quiet);
+      },
     };
   });
   React.useEffect(() => {
@@ -88,42 +113,52 @@ export function usePositionClock(player: PlayerController): () => number {
 /** Also where a burst is headed, until the player gets there. */
 export function useBurstSeek(
   player: PlayerController
-): [(deltaMs: number) => void, number | null] {
+): [(deltaMs: number) => void, Live<number | null>] {
   const latest = useLatest(player);
   const burst = React.useRef<{
     target: number;
     sent: boolean;
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
-  const [heading, setHeading] = React.useState<number | null>(null);
-  const [landed, setLanded] = React.useState(false);
-  React.useEffect(() => () => clearTimeout(burst.current?.timer), []);
-  React.useEffect(() => {
-    if (heading === null || !landed) return;
-    const { playhead } = latest.current;
-    const arrived = () =>
-      Math.abs(playhead.positionMs - heading) < ARRIVED_MS && setHeading(null);
-    arrived();
-    const timer = setTimeout(() => setHeading(null), TARGET_HOLD_MS);
-    const stop = playhead.subscribe(arrived);
-    return () => {
-      clearTimeout(timer);
-      stop();
-    };
-  }, [heading, landed, latest]);
+  const [heading] = React.useState(() => createLive<number | null>(null));
+  const stopWaiting = React.useRef(() => {});
+  React.useEffect(
+    () => () => {
+      clearTimeout(burst.current?.timer);
+      stopWaiting.current();
+    },
+    []
+  );
   const seekBy = React.useCallback(
     (deltaMs: number) => {
       const { state, playhead, seek } = latest.current;
       const last = burst.current;
       clearTimeout(last?.timer);
+      stopWaiting.current();
       const to = Math.max(0, (last?.target ?? playhead.positionMs) + deltaMs);
       const target = state.durationMs ? Math.min(state.durationMs, to) : to;
+      const landed = () => {
+        const done = () => {
+          clearTimeout(timer);
+          stop();
+          heading.set(null);
+        };
+        const arrived = () =>
+          Math.abs(latest.current.playhead.positionMs - target) < ARRIVED_MS &&
+          done();
+        const timer = setTimeout(done, TARGET_HOLD_MS);
+        const stop = latest.current.playhead.subscribe(arrived);
+        stopWaiting.current = () => {
+          clearTimeout(timer);
+          stop();
+        };
+        arrived();
+      };
       const settle = () => {
         const current = burst.current;
         if (!current || current.sent) {
           burst.current = null;
-          setLanded(true);
-          return;
+          return landed();
         }
         latest.current.seek(current.target);
         current.sent = true;
@@ -135,10 +170,9 @@ export function useBurstSeek(
         sent: !last,
         timer: setTimeout(settle, SEEK_BURST_MS),
       };
-      setHeading(target);
-      setLanded(false);
+      heading.set(target);
     },
-    [latest]
+    [latest, heading]
   );
   return [seekBy, heading];
 }

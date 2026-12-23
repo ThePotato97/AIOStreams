@@ -3,12 +3,6 @@
  *
  */
 
-import type {
-  CommunityItemMine,
-  CommunityItemPublic,
-  CommunityKind,
-} from '@aiostreams/core';
-
 // =============================================================================
 // Types
 // =============================================================================
@@ -714,85 +708,6 @@ export async function fetchLinkedAccounts(credentials: Credentials) {
   return api<LinkedAccount[]>('GET /linked-accounts', authed(credentials));
 }
 
-// =============================================================================
-// Community sharing
-// =============================================================================
-
-export interface SubmitCommunityFormatterInput extends Record<string, unknown> {
-  name: string;
-  description: string;
-  author: string;
-  version?: string;
-  tags?: string[];
-  payload: { name: string; description: string };
-}
-
-export async function fetchCommunityItems(kind: CommunityKind) {
-  return api<CommunityItemPublic[]>(`GET /community/${kind}s`);
-}
-
-export async function fetchMyCommunityItems(credentials: Credentials) {
-  return api<CommunityItemMine[]>('GET /community/mine', authed(credentials));
-}
-
-export async function submitCommunityFormatter(
-  credentials: Credentials,
-  body: SubmitCommunityFormatterInput
-) {
-  return api<CommunityItemMine>('POST /community/formatters', {
-    ...authed(credentials),
-    body,
-  });
-}
-
-export async function submitCommunityTemplate(
-  credentials: Credentials,
-  template: unknown
-) {
-  return api<CommunityItemMine>('POST /community/templates', {
-    ...authed(credentials),
-    body: { template },
-  });
-}
-
-export async function updateCommunityItem(
-  credentials: Credentials,
-  id: string,
-  body: Record<string, unknown>
-) {
-  return api<CommunityItemMine>(
-    `PUT /community/items/${encodeURIComponent(id)}`,
-    { ...authed(credentials), body }
-  );
-}
-
-export async function withdrawCommunityDraft(
-  credentials: Credentials,
-  id: string
-) {
-  return api<CommunityItemMine>(
-    `DELETE /community/items/${encodeURIComponent(id)}/draft`,
-    authed(credentials)
-  );
-}
-
-export async function deleteCommunityItem(
-  credentials: Credentials,
-  id: string
-) {
-  return api<{ deleted: boolean }>(
-    `DELETE /community/items/${encodeURIComponent(id)}`,
-    authed(credentials)
-  );
-}
-
-export async function likeCommunityItem(credentials: Credentials, id: string) {
-  return api<{ liked: boolean; likes: number }>(
-    `POST /community/items/${encodeURIComponent(id)}/like`,
-    authed(credentials)
-  );
-}
-
 export async function probeLinkedAccount(
   credentials: Credentials,
   platform: LinkedAccountPlatformId,
@@ -883,8 +798,8 @@ export interface TrackerExchange {
 
 export interface WatchStateTracker {
   addon: string;
-  /** Absent for the primary user's trackers. */
-  persona?: string;
+  /** Absent for the owner's trackers. */
+  profile?: string;
   status: 'connected' | 'auth_expired' | 'error';
   /** Absent when the addon or the instance does not use that direction. */
   push?: TrackerExchange;
@@ -894,7 +809,7 @@ export interface WatchStateTracker {
 }
 
 export interface WatchStateTrackerOption {
-  /** Empty for the primary user, otherwise the persona id. */
+  /** Empty for the owner, otherwise the profile id. */
   user: string;
   presetId: string;
   addon: string;
@@ -919,7 +834,7 @@ export async function getWatchStateTrackers(credentials: Credentials) {
 export async function approveJellyfinQuickConnect(
   credentials: Credentials,
   code: string,
-  persona?: string,
+  profile?: string,
   pin?: string
 ) {
   return api<{
@@ -927,7 +842,7 @@ export async function approveJellyfinQuickConnect(
     device: { name: string; app: string; version: string };
   }>('POST /jellyfin/quickconnect/approve', {
     ...authed(credentials),
-    body: { code, ...(persona ? { persona } : {}), ...(pin ? { pin } : {}) },
+    body: { code, ...(profile ? { profile } : {}), ...(pin ? { pin } : {}) },
   });
 }
 

@@ -5,6 +5,7 @@ import { cn } from '@aiostreams/ui/core/styling';
 import { useMediaQuery } from '@aiostreams/ui/hooks/media-query';
 import { Skeleton } from '@aiostreams/ui/skeleton';
 import { LuffyError } from '@aiostreams/ui/shared/luffy-error';
+import { tvLayout } from '@/lib/device';
 import { useLiveTvView } from '@/lib/jellyfin/queries';
 import {
   ALL,
@@ -29,7 +30,6 @@ import {
   useNow,
   type LiveView,
 } from '@/features/live-tv/live-tv';
-import { currentHost } from '@/lib/hosts';
 import { airTime, dayLabel } from '@/lib/format';
 import { toast } from 'sonner';
 import { lastVersions } from '@/lib/playback/sources';
@@ -37,16 +37,23 @@ import {
   canPreview,
   expandPlayback,
   playDocked,
+  titleOf,
   usePlayback,
 } from '@/lib/playback/session';
 import { navigate, to } from '@/lib/paths';
-import { focusOn, isTextField, pickOnFocus, useAction } from '@/lib/input';
+import { focusOn, isTextField, move, useAction } from '@/lib/input';
 import { NumberEntry, useNumberEntry } from '@/features/live-tv/channel-number';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
-import { PageMessage } from '@/components/shell/page';
-import { fitsAsPills, PillTabs } from '@/components/pill-tabs';
-import { Combobox } from '@aiostreams/ui/combobox';
-import { Select } from '@aiostreams/ui/select';
+import {
+  FIT_WINDOW,
+  PAGE_TOP,
+  PageHeader,
+  PageMessage,
+} from '@/components/shell/page';
+import { FilterChip } from '@/components/filter-bar';
+import { PillTabs } from '@/components/pill-tabs';
+import type { MenuSection } from '@/components/option-menu';
+import { TitlePicker } from '@/components/shell/title-picker';
 import { useVersionPicker } from '@/features/versions/version-picker';
 import {
   BATCH,
@@ -70,12 +77,10 @@ const GUIDE_DAYS = 7;
 /** Moving through the list waits this long before the details follow. */
 const DETAILS_DELAY_MS = 150;
 
-/** The window less the bars around the page, so only the list scrolls. */
-const PAGE_HEIGHT =
-  'h-[calc(100dvh-var(--nav-bar)-var(--mini-bar,0px)-var(--top-bar,0px))]';
 const PAGE = cn(
-  'relative z-[1] flex flex-col gap-4 px-4 pt-[calc(1rem+env(safe-area-inset-top))] lg:ps-0 lg:pe-10 lg:pt-[calc(2rem+env(safe-area-inset-top))]',
-  PAGE_HEIGHT
+  'relative z-[1] flex flex-col gap-4 px-4 lg:ps-0 lg:pe-10',
+  PAGE_TOP,
+  FIT_WINDOW
 );
 
 const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
@@ -99,29 +104,6 @@ function dayOffsets(
   return Array.from({ length: back + ahead }, (_, i) => i - back);
 }
 
-function DayPicker({
-  days,
-  value,
-  onChange,
-}: {
-  days: { value: number; label: string }[];
-  value: number;
-  onChange(offset: number): void;
-}) {
-  return (
-    <div className="w-44">
-      <Select
-        data-ui="live-day-picker"
-        aria-label={t`Day`}
-        className="rounded-full"
-        options={days.map((d) => ({ value: String(d.value), label: d.label }))}
-        value={String(value)}
-        onValueChange={(next) => next && onChange(Number(next))}
-      />
-    </div>
-  );
-}
-
 export function LiveTvPage({
   group: requested,
   view: requestedView,
@@ -137,14 +119,6 @@ export function LiveTvPage({
     : groupsLoading
       ? wanted
       : ALL;
-  // The picker's last group, which it picks again as the keys come back to it.
-  const [addonGroup, setAddonGroup] = React.useState<string>();
-  if (
-    group !== addonGroup &&
-    !OWN_GROUPS.has(group) &&
-    groups.some((g) => g.id === group)
-  )
-    setAddonGroup(group);
   const pages = useChannelPages(group, { enabled: !!view.data });
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = pages;
   const channels = React.useMemo(
@@ -154,7 +128,7 @@ export function LiveTvPage({
   const total = pages.data?.pages.at(-1)?.TotalRecordCount ?? channels.length;
   React.useEffect(() => setLineup(channels), [channels]);
   const now = useNow();
-  const playback = usePlayback();
+  const playback = titleOf(usePlayback());
   const docked = !!playback?.mini;
   const playingId = docked ? playback.itemId : undefined;
   const wide = useMediaQuery(WIDE);
@@ -164,7 +138,7 @@ export function LiveTvPage({
   const shownView: LiveView =
     requestedView === 'guide' || requestedView === 'list'
       ? requestedView
-      : (lastView() ?? (currentHost().tv ? 'list' : 'guide'));
+      : (lastView() ?? (tvLayout() ? 'list' : 'guide'));
   // Without a guide every row would be empty. A guide catalog marks the view, and
   // programmes from channels' own metas show on the lineup's first page.
   const lineupStart = useChannelPages(ALL, { enabled: !!view.data });
@@ -224,10 +198,13 @@ export function LiveTvPage({
     }
     return index;
   };
+  // A page kept for Back can be another Live TV.
+  const root = React.useRef<HTMLDivElement>(null);
+  const find = (selector: string) =>
+    root.current?.querySelector<HTMLElement>(selector) ?? null;
+  const channelsBox = () => find('[data-ui=guide], [data-ui=channel-list]');
   const focusChannels = () => {
-    const grid = document.querySelector<HTMLElement>(
-      '[data-ui=guide], [data-ui=channel-list]'
-    );
+    const grid = channelsBox();
     if (grid) focusOn(grid);
   };
   // Back from the player, the page opens on the channel it was left on, loading
@@ -286,22 +263,15 @@ export function LiveTvPage({
     if (docked && playingId === channel.Id) expandPlayback();
     else play(channel);
   };
-  // Up from the channels lands on the group they are from, which a pill
-  // focused on the way would pick instead.
+  // The guide and the list keep their keys, so they hand Up on themselves.
   const leaveUp = () => {
     const target =
-      document.querySelector<HTMLElement>(
-        '[data-name=live-group] [aria-selected=true]'
-      ) ?? document.querySelector<HTMLElement>('[data-ui=live-group-picker]');
+      find('[data-ui=programme-details] button') ??
+      find('[data-ui=filter-bar] [aria-checked=true]') ??
+      find('[data-ui=filter-bar] button') ??
+      find('[data-ui=title-picker]');
     if (target) focusOn(target);
-  };
-  // The guide has the programme's details above it, where the list has the groups.
-  const leaveGuideUp = () => {
-    const target = document.querySelector<HTMLElement>(
-      '[data-ui=live-top] button'
-    );
-    if (target) focusOn(target);
-    else leaveUp();
+    else move('up');
   };
   // A remote's digits go to the channel with that number, loading on to it.
   // Numbers run through the whole lineup, so one outside the group opens All
@@ -385,10 +355,18 @@ export function LiveTvPage({
       new Date(today).setDate(new Date(today).getDate() + offset)
     ),
   }));
-  const ownGroups = groups.filter((g) => OWN_GROUPS.has(g.id));
+  const option = (g: { id: string; name: string }) => ({
+    value: g.id,
+    label: g.name,
+  });
   const addonGroups = groups.filter((g) => !OWN_GROUPS.has(g.id));
-  // Many groups go in a searchable picker, after the app's own.
-  const picked = !fitsAsPills(addonGroups.map((g) => g.name));
+  const groupSections: MenuSection<string>[] = [
+    { options: groups.filter((g) => OWN_GROUPS.has(g.id)).map(option) },
+    ...(addonGroups.length
+      ? [{ title: t`Groups`, options: addonGroups.map(option) }]
+      : []),
+  ];
+  const groupName = groups.find((g) => g.id === group)?.name;
   const chooseGroup = (next: string) => {
     rememberGroup(next);
     navigate(to.live({ group: next, view: requestedView }), {
@@ -403,114 +381,105 @@ export function LiveTvPage({
   const numberShown = numbers.typed && (
     <NumberEntry typed={numbers.typed} className="fixed z-50" />
   );
-  // One row of controls, so the day and the view are a few presses on from the group.
+  // Another day opens at the same time of day.
+  const nowOn = (offset: number) =>
+    new Date(now).setDate(new Date(now).getDate() + offset);
+  const viewSwitch = wide && hasGuide && (
+    <PillTabs
+      pick="press"
+      name="live-view"
+      options={[
+        { value: 'guide' as const, label: t`Guide` },
+        { value: 'list' as const, label: t`Channels` },
+      ]}
+      value={shownView}
+      onChange={(next) => {
+        const playingRow = channels.findIndex((c) => c.Id === playingId);
+        if (playingRow >= 0) place(playingRow, nowOn(dayOffset));
+        rememberView(next);
+        navigate(to.live({ group: requested, view: next }), {
+          replace: true,
+        });
+      }}
+    />
+  );
   const header = (
-    <header className="flex flex-none flex-col gap-3">
-      <h1 data-ui="page-title" className="text-3xl font-bold">
-        <Trans>Live TV</Trans>
-      </h1>
-      <div
-        data-ui="live-controls"
-        className="flex flex-wrap items-center gap-x-4 gap-y-2"
-      >
-        <PillTabs
-          name="live-group"
-          options={(picked ? ownGroups : groups).map((g) => ({
-            value: g.id,
-            label: g.name,
-          }))}
-          value={group}
-          onChange={chooseGroup}
-        />
-        {picked && (
-          <div className="w-full sm:w-64">
-            <Combobox
-              data-ui="live-group-picker"
-              aria-label={t`Group`}
-              placeholder={t`Groups`}
-              emptyMessage={t`Nothing matches.`}
-              keepOpenOnSelect={false}
-              className="rounded-full"
-              options={addonGroups.map((g) => ({
-                value: g.id,
-                label: g.name,
-                textValue: g.name,
-              }))}
-              value={addonGroups.some((g) => g.id === group) ? [group] : []}
-              onValueChange={(next) => next[0] && chooseGroup(next[0])}
-              {...pickOnFocus(
-                addonGroup && addonGroup !== group
-                  ? () => chooseGroup(addonGroup)
-                  : undefined
-              )}
-            />
-          </div>
-        )}
-        <div className="ms-auto" />
-        {guide && (
-          <DayPicker
-            days={days}
-            value={dayOffset}
-            onChange={(offset) => {
-              setDayOffset(offset);
-              // Another day opens at the same time of day.
-              place(
-                active,
-                new Date(now).setDate(new Date(now).getDate() + offset)
-              );
-            }}
+    <PageHeader
+      title={
+        groups.length > 1 ? (
+          <TitlePicker
+            title={groupName ?? t`Live TV`}
+            label={t`Group`}
+            sections={groupSections}
+            value={group}
+            onChange={chooseGroup}
           />
-        )}
-        {wide && hasGuide && (
-          <PillTabs
-            name="live-view"
-            options={[
-              { value: 'guide' as const, label: t`Guide` },
-              { value: 'list' as const, label: t`Channels` },
-            ]}
-            value={shownView}
-            onChange={(next) => {
-              rememberView(next);
-              navigate(to.live({ group: requested, view: next }), {
-                replace: true,
-              });
-            }}
-          />
-        )}
-      </div>
-    </header>
+        ) : (
+          t`Live TV`
+        )
+      }
+      beside={
+        groupName && (
+          <span className="text-[--muted]">
+            <Trans>Live TV</Trans>
+          </span>
+        )
+      }
+      bar={
+        (viewSwitch || guide) && (
+          <>
+            {viewSwitch}
+            {guide && (
+              <FilterChip
+                name="day"
+                label={t`Day`}
+                bare
+                sections={[{ options: days }]}
+                value={dayOffset}
+                onChange={(offset) => {
+                  setDayOffset(offset);
+                  place(active, nowOn(offset));
+                }}
+              />
+            )}
+          </>
+        )
+      }
+    />
   );
 
   if (guide) {
     const programme = programmeAt(shownProgrammes, at);
     return (
       <div
+        ref={root}
         data-ui="live-tv"
         data-view="guide"
         className={PAGE}
         onKeyDown={onDigit}
       >
         {numberShown}
-        {header}
         <div
           data-ui="live-top"
-          className="flex h-[min(34%,20rem)] flex-none gap-6"
+          // Never less than the header and a programme's details with their buttons take.
+          className="flex h-[max(min(40%,22rem),17rem)] flex-none gap-6"
         >
-          {shown ? (
-            <ProgrammeDetails
-              className="flex-1"
-              channel={shown}
-              programme={programme}
-              now={now}
-              playing={docked && playingId === shown.Id}
-              onWatch={() => watch(shown)}
-              onFromStart={() => programme && fromStart(programme)}
-              reminded={reminders.has(programme?.Id)}
-              onRemind={() => programme && remind(programme)}
-            />
-          ) : (
-            <div className="flex-1" />
-          )}
+          <div className="flex min-w-0 flex-1 flex-col gap-5">
+            {header}
+            {shown && (
+              <ProgrammeDetails
+                className="min-h-0 flex-1"
+                channel={shown}
+                programme={programme}
+                now={now}
+                playing={docked && playingId === shown.Id}
+                onWatch={() => watch(shown)}
+                onFromStart={() => programme && fromStart(programme)}
+                reminded={reminders.has(programme?.Id)}
+                onRemind={() => programme && remind(programme)}
+              />
+            )}
+          </div>
           <Preview
             channel={shown}
             programme={programme}
@@ -536,7 +505,7 @@ export function LiveTvPage({
                 onFocus={(next) => follow(next.row, next.at)}
                 onPlay={playFromGuide}
                 onRange={onRange}
-                onLeaveUp={leaveGuideUp}
+                onLeaveUp={leaveUp}
                 reminded={reminded}
               />
             </div>
@@ -572,6 +541,7 @@ export function LiveTvPage({
 
   return (
     <div
+      ref={root}
       data-ui="live-tv"
       data-view="list"
       className={PAGE}

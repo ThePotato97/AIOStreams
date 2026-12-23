@@ -10,7 +10,7 @@ import { Badge } from '@aiostreams/ui/badge';
 import { IconButton } from '@aiostreams/ui/button';
 import { Skeleton } from '@aiostreams/ui/skeleton';
 import { cn } from '@aiostreams/ui/core/styling';
-import { currentHost } from '@/lib/hosts';
+import { tvLayout } from '@/lib/device';
 import { useSession } from '@/lib/jellyfin/session';
 import { landscapeUrls } from '@/lib/artwork/urls';
 import {
@@ -18,6 +18,7 @@ import {
   airsLater,
   duration,
   episodeMarks,
+  episodeName,
   progressOf,
   remainingMs,
   ticksToMs,
@@ -32,9 +33,16 @@ import { OverviewInfo } from './overview';
 import { ItemMenu } from './item-menu';
 import { useVersionPicker } from '@/features/versions/version-picker';
 import { DownloadButton } from '@/features/downloads/download-button';
+import {
+  ChoiceMark,
+  type EpisodeMark,
+  useEpisodeChoice,
+} from '@/features/downloads/choose-episodes';
 import { useDownloadOf } from '@/lib/downloads';
 import { useHold } from '@/hooks/use-hold';
-import { fadeIn } from './media-row';
+import { ScrollRoot } from '@/hooks/use-in-view';
+import { fadeIn } from './fade-in';
+import { NearCell, scrollParent } from './near-cell';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
 
 function episodeNumber(episode: BaseItemDto): string | null {
@@ -47,8 +55,9 @@ function episodeNumber(episode: BaseItemDto): string | null {
 /** `1. Pilot`, as a season's list shows it: the season is already picked. */
 export function seasonEpisodeTitle(episode: BaseItemDto): string {
   const number = episodeNumber(episode);
-  if (number == null) return episode.Name ?? '';
-  return episode.Name ? `${number}. ${episode.Name}` : t`Episode ${number}`;
+  const name = episodeName(episode);
+  if (number == null) return name ?? '';
+  return name ? t`${number}. ${name}` : t`Episode ${number}`;
 }
 
 function lengthLabel(episode: BaseItemDto): string {
@@ -103,10 +112,15 @@ function ownImages(episode: BaseItemDto): number {
   return episode.ImageTags?.Primary ? 1 : 0;
 }
 
-function usePlay(
+function usePress(
   episode: BaseItemDto
 ): ((opts?: { held?: boolean }) => void) | undefined {
   const picker = useVersionPicker();
+  const choice = useEpisodeChoice();
+  if (choice?.choosing)
+    return pickable(episode)
+      ? () => choice.pick({ season: episode.SeasonId!, episode: episode.Id! })
+      : undefined;
   if (unavailableKind(episode)) return undefined;
   return (opts) =>
     picker.play(episode, {
@@ -115,11 +129,19 @@ function usePlay(
     });
 }
 
+function useEpisodeMark(episode: BaseItemDto): EpisodeMark | undefined {
+  const choice = useEpisodeChoice();
+  return choice?.choosing && pickable(episode)
+    ? choice.episodeMark(episode.Id!)
+    : undefined;
+}
+
 export function EpisodeThumb({
   episode,
   playable,
   watched,
   highlighted,
+  mark,
   className,
   numberClass,
 }: {
@@ -127,6 +149,7 @@ export function EpisodeThumb({
   playable: boolean;
   watched?: boolean;
   highlighted?: boolean;
+  mark?: EpisodeMark;
   className?: string;
   numberClass: string;
 }) {
@@ -156,7 +179,7 @@ export function EpisodeThumb({
           unavailable && 'opacity-40 grayscale'
         )}
       />
-      {playable && (
+      {playable && !mark && (
         <div
           data-ui="episode-play"
           className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors [@media(hover:hover)]:group-hover/episode:bg-black/30"
@@ -176,9 +199,22 @@ export function EpisodeThumb({
           ))}
         </div>
       )}
-      {watched && <WatchedMark />}
+      {watched && !mark && <WatchedMark />}
       {progress != null && progress > 0 && <ProgressBar percent={progress} />}
       {highlighted && <OpenedPulse />}
+      {mark && (
+        <>
+          <span
+            aria-hidden
+            className={cn(
+              'pointer-events-none absolute inset-0 rounded-[inherit] transition-colors',
+              mark === 'picked' && 'ring-2 ring-inset ring-brand-500',
+              mark === 'outside' && 'bg-black/55'
+            )}
+          />
+          <ChoiceMark mark={mark} />
+        </>
+      )}
     </div>
   );
 }
@@ -220,15 +256,15 @@ function EpisodeMeta({ episode }: { episode: BaseItemDto }) {
 /** A remote holds Select for a playable episode's menu; elsewhere this opens it. */
 function EpisodeActions({
   episode,
-  play,
+  press,
 }: {
   episode: BaseItemDto;
-  play: (() => void) | undefined;
+  press: (() => void) | undefined;
 }) {
   const { client } = useSession();
   const download = useDownloadOf(episode.Id);
-  const tv = !!currentHost().tv;
-  if (tv && play) return null;
+  const tv = tvLayout();
+  if (tv && press) return null;
   return (
     <div
       data-ui="episode-actions"
@@ -260,7 +296,7 @@ function EpisodeActions({
             data-ui="episode-action"
             data-name="menu"
             // A playable episode is one stop, and its menu has the rest.
-            data-nav={play ? 'skip' : undefined}
+            data-nav={press ? 'skip' : undefined}
             size="sm"
             intent="gray-basic"
             className="size-8 rounded-full text-xl text-white/70"
@@ -287,14 +323,14 @@ function EpisodeActions({
 
 function Head({
   episode,
-  play,
+  press,
   onHold,
   className,
   oneLine,
   thumbRing,
 }: {
   episode: BaseItemDto;
-  play: (() => void) | undefined;
+  press: (() => void) | undefined;
   /** A mouse press held on the title; rows leave it out, since dragging them would set it off. */
   onHold?: () => void;
   className?: string;
@@ -310,11 +346,11 @@ function Head({
     <div data-ui="episode-head" className={cn('min-w-0', className)}>
       <div className="flex items-start gap-2">
         {/* Its overlay makes the whole episode the play button. */}
-        {play ? (
+        {press ? (
           <button
             type="button"
             data-ui="episode-title"
-            onClick={() => play()}
+            onClick={() => press()}
             {...hold}
             data-focus="own"
             data-nav-card
@@ -340,7 +376,7 @@ function Head({
             {title}
           </p>
         )}
-        <EpisodeActions episode={episode} play={play} />
+        <EpisodeActions episode={episode} press={press} />
       </div>
       <EpisodeMeta episode={episode} />
     </div>
@@ -384,7 +420,8 @@ export function EpisodeCard({
   episode: BaseItemDto;
   highlighted?: boolean;
 }) {
-  const play = usePlay(episode);
+  const press = usePress(episode);
+  const mark = useEpisodeMark(episode);
   const details = useDetails(episode);
   return (
     <>
@@ -399,15 +436,16 @@ export function EpisodeCard({
         >
           <EpisodeThumb
             episode={episode}
-            playable={!!play}
+            playable={!!press}
             watched={!!episode.UserData?.Played}
             highlighted={highlighted}
+            mark={mark}
             className="rounded-xl"
             numberClass="text-5xl"
           />
           <Head
             episode={episode}
-            play={play}
+            press={press}
             className="px-0.5 pt-2"
             oneLine
             thumbRing
@@ -467,7 +505,8 @@ function EpisodeListItem({
   episode: BaseItemDto;
   highlighted?: boolean;
 }) {
-  const play = usePlay(episode);
+  const press = usePress(episode);
+  const mark = useEpisodeMark(episode);
   const details = useDetails(episode);
   return (
     <>
@@ -483,15 +522,16 @@ function EpisodeListItem({
           {highlighted && <OpenedPulse />}
           <EpisodeThumb
             episode={episode}
-            playable={!!play}
+            playable={!!press}
             watched={!!episode.UserData?.Played}
+            mark={mark}
             className="rounded-lg sm:row-span-2"
             numberClass="text-3xl sm:text-4xl"
           />
           <Head
             episode={episode}
-            play={play}
-            onHold={play && (() => play({ held: true }))}
+            press={press}
+            onHold={press && (() => press({ held: true }))}
             className="self-start"
           />
           {/* Beside a phone's thumbnail it would get a few words a line. */}
@@ -505,6 +545,10 @@ function EpisodeListItem({
     </>
   );
 }
+
+const LONG_LIST = 60;
+const FIRST_EPISODES = 24;
+const AROUND_ANCHOR = 12;
 
 export function EpisodeList({
   episodes,
@@ -521,29 +565,58 @@ export function EpisodeList({
   /** Side by side on wide screens. */
   columns?: boolean;
 }) {
+  const long = episodes.length > LONG_LIST;
+  const list = React.useRef<HTMLDivElement>(null);
+  const height = React.useRef(0);
+  const outer = React.useContext(ScrollRoot);
+  // A dialog's scroller clips the list, so nearness is measured against it.
+  const [root, setRoot] = React.useState(outer);
+  React.useLayoutEffect(() => {
+    if (long && list.current) setRoot(scrollParent(list.current) ?? outer);
+  }, [long, outer]);
+  const anchor = anchorId ? episodes.findIndex((e) => e.Id === anchorId) : -1;
   return (
-    <div
-      data-ui="episode-list"
-      data-nav-group
-      className={cn(
-        '-mx-2 grid gap-x-6 gap-y-1',
-        columns && 'xl:grid-cols-2 min-[1800px]:grid-cols-3'
-      )}
-    >
-      {episodes.map((episode, i) => (
-        <div
-          key={episode.Id}
-          ref={episode.Id === anchorId ? anchorRef : undefined}
-        >
-          <div {...fadeIn(i)}>
-            <EpisodeListItem
-              episode={episode}
-              highlighted={episode.Id === highlightId}
-            />
-          </div>
-        </div>
-      ))}
-    </div>
+    <ScrollRoot.Provider value={root}>
+      <div
+        ref={list}
+        data-ui="episode-list"
+        data-nav-group
+        className={cn(
+          '-mx-2 grid gap-x-6 gap-y-1',
+          columns && 'xl:grid-cols-2 min-[1800px]:grid-cols-3'
+        )}
+      >
+        {episodes.map((episode, i) => {
+          const ref = episode.Id === anchorId ? anchorRef : undefined;
+          const item = (
+            <div {...fadeIn(i)}>
+              <EpisodeListItem
+                episode={episode}
+                highlighted={episode.Id === highlightId}
+              />
+            </div>
+          );
+          return long ? (
+            <NearCell
+              key={episode.Id}
+              ref={ref}
+              first={
+                i < FIRST_EPISODES ||
+                (anchor >= 0 && Math.abs(i - anchor) <= AROUND_ANCHOR)
+              }
+              height={height}
+              estimate="h-[8.5rem]"
+            >
+              {item}
+            </NearCell>
+          ) : (
+            <div key={episode.Id} ref={ref}>
+              {item}
+            </div>
+          );
+        })}
+      </div>
+    </ScrollRoot.Provider>
   );
 }
 

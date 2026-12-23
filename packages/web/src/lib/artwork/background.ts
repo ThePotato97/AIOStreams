@@ -4,7 +4,8 @@ import type { JellyfinClient } from '@/lib/jellyfin/client';
 import { useSession } from '@/lib/jellyfin/session';
 import type { BaseItemDto } from '@/lib/jellyfin/types';
 import { usePageShown } from '@/lib/page-shown';
-import { settings, useSetting } from '@/lib/settings';
+import { settings, useSetting, type ArtPage } from '@/lib/settings';
+import { inPieces } from './pieces';
 import { imageAccept } from './reads';
 import { washArtwork } from './shrink';
 import { backdropUrls, posterUrl } from './urls';
@@ -27,7 +28,7 @@ export interface WashFrame {
 }
 
 const PANELS =
-  '.UI-Popover__root, .UI-DropdownMenu__root, .UI-DropdownMenu__subContent, .UI-ContextMenu__root, .UI-Select__content, .UI-Tooltip__root, .UI-Modal__content, .UI-Drawer__content, .UI-Input__root, [data-ui=settings-card], [data-ui=settings-tab-group], [data-ui=pill-tabs]';
+  '.UI-Popover__root, .UI-DropdownMenu__root, .UI-DropdownMenu__subContent, .UI-ContextMenu__root, .UI-Select__content, .UI-Tooltip__root, .UI-Modal__content, .UI-Drawer__content, .UI-Input__root, .over-art:is([data-ui=settings-card], [data-ui=settings-tab-group], [data-ui=pill-tabs], [data-ui=guide])';
 
 let panelStyle: HTMLStyleElement | null = null;
 
@@ -77,7 +78,9 @@ async function washHere(src: string): Promise<WashFrame | null> {
       GRID_H
     );
     bitmap.close();
-    wash = makeWash(ctx.getImageData(0, 0, GRID_W, GRID_H).data);
+    wash = await inPieces(
+      makeWash(ctx.getImageData(0, 0, GRID_W, GRID_H).data)
+    );
     madeHere.set(src, wash);
   }
   const image = document.createElement('canvas');
@@ -85,12 +88,26 @@ async function washHere(src: string): Promise<WashFrame | null> {
   image.height = WASH_H;
   const ctx = image.getContext('2d')!;
   const pixels = ctx.createImageData(WASH_W, WASH_H);
-  drawWash(wash, pixels.data);
+  await inPieces(drawWash(wash, pixels.data));
   ctx.putImageData(pixels, 0, 0);
   return { src, image, tint: wash.tint, panel: wash.panel };
 }
 
+/** The last few replaced, newest last, for a page Back returns to. */
+const recent: WashFrame[] = [];
+const RECENT = 3;
+
+function retire(was: WashFrame) {
+  recent.push(was);
+  while (recent.length > RECENT) {
+    const old = recent.shift()!;
+    if (old.image instanceof ImageBitmap) old.image.close();
+  }
+}
+
 async function frameOf(src: string): Promise<WashFrame | null> {
+  const kept = recent.findIndex((f) => f.src === src);
+  if (kept !== -1) return recent.splice(kept, 1)[0];
   const made = await washArtwork(src);
   if (made === undefined) return washHere(src).catch(() => null);
   return (
@@ -112,6 +129,8 @@ let paused = false;
 let making: string | undefined;
 
 let frame: WashFrame | null = null;
+/** False on a page the user keeps it from. */
+let visible = true;
 const listeners = new Set<() => void>();
 export const subscribeWash = (listener: () => void) => {
   listeners.add(listener);
@@ -119,8 +138,38 @@ export const subscribeWash = (listener: () => void) => {
 };
 export const currentWash = () => frame;
 
+function markRoot() {
+  document.documentElement.toggleAttribute('data-art-wash', visible && !!frame);
+}
+
+export function setWashVisible(on: boolean) {
+  if (visible === on) return;
+  visible = on;
+  markRoot();
+  for (const listener of listeners) listener();
+}
+
+const BROWSING = new Set([
+  '',
+  'discover',
+  'library',
+  'search',
+  'favourites',
+  'person',
+  'live',
+]);
+
+export function artPageOf(pathname: string): ArtPage {
+  const page = pathname.split('/')[1] ?? '';
+  if (page === 'item') return 'item';
+  return BROWSING.has(page) ? 'browse' : 'other';
+}
+
+export const washShownOn = (pathname: string) =>
+  settings.theme.artBackground.read().includes(artPageOf(pathname));
+
 export function washCopy(): HTMLElement | null {
-  if (!frame) return null;
+  if (!frame || !visible) return null;
   const layer = document.createElement('div');
   layer.dataset.ui = 'art-wash';
   layer.style.cssText = 'pointer-events: none; overflow: hidden';
@@ -136,33 +185,60 @@ export function washCopy(): HTMLElement | null {
   return layer;
 }
 export const useWashShown = () =>
-  React.useSyncExternalStore(subscribeWash, () => frame !== null);
+  React.useSyncExternalStore(subscribeWash, () => visible && frame !== null);
 
 const newest = (over: boolean) =>
   shown.filter((entry) => entry.over === over).pop()?.src;
 
+/** The art of the page a back swipe shows beneath, over all the open page asks for. */
+let held: string | undefined;
+/** Shown at once rather than faded to, as a back swipe starts or turns back. */
+let cut: string | undefined;
+
 /** A dialog's title over the card rested on, over the page's own. */
+const wanted = () => held ?? newest(true) ?? selectedSrc ?? newest(false);
+
 function apply() {
-  const src = newest(true) ?? selectedSrc ?? newest(false);
+  const src = wanted();
   // A page without art keeps the last.
   if (paused || !src || src === frame?.src || src === making) return;
   making = src;
   void frameOf(src).then((next) => {
     if (making === src) making = undefined;
-    const wanted = newest(true) ?? selectedSrc ?? newest(false);
-    if (!next || paused || wanted !== src) {
-      if (next?.image instanceof ImageBitmap) next.image.close();
-      if (next && wanted !== src) apply();
+    if (!next || paused || wanted() !== src) {
+      if (next) retire(next);
+      if (next && wanted() !== src) apply();
       return;
     }
     const was = frame;
     frame = next;
-    document.documentElement.setAttribute('data-art-wash', '');
+    markRoot();
     paintPanels(next.panel);
     // The layers draw it as they hear of it, so the last can go.
     for (const listener of listeners) listener();
-    if (was?.image instanceof ImageBitmap) was.image.close();
+    if (was) retire(was);
   });
+}
+
+/** The art of the page beneath a back swipe, or null as the swipe turns back. */
+export function holdArt(src: string | null) {
+  if (held === (src ?? undefined)) return;
+  held = src ?? undefined;
+  const next = wanted();
+  cut = next !== frame?.src ? next : undefined;
+  apply();
+}
+
+/** Back opened the page beneath, which asks for the same art once it shows. */
+export function keepHeldArt() {
+  held = undefined;
+}
+
+/** Whether `src` replaces the last at once; true once. */
+export function takeCut(src: string): boolean {
+  if (cut !== src) return false;
+  cut = undefined;
+  return true;
 }
 
 export function setWashPaused(on: boolean) {
@@ -180,9 +256,10 @@ export function releaseArtSelection() {
 }
 
 export function clearArtBackground() {
-  if (frame?.image instanceof ImageBitmap) frame.image.close();
+  for (const f of [frame, ...recent.splice(0)])
+    if (f?.image instanceof ImageBitmap) f.image.close();
   frame = null;
-  document.documentElement.removeAttribute('data-art-wash');
+  markRoot();
   paintPanels(null);
   for (const listener of listeners) listener();
 }
@@ -198,9 +275,10 @@ export function useArtBackground(
   over = false
 ) {
   const { client } = useSession();
-  const [on] = useSetting(settings.theme.artBackground);
+  const [pages] = useSetting(settings.theme.artBackground);
   const pageShown = usePageShown();
-  const src = on && pageShown && item ? artSrc(client, item) : undefined;
+  const src =
+    pages.length && pageShown && item ? artSrc(client, item) : undefined;
   const last = React.useRef<string>(undefined);
   React.useEffect(() => {
     const arriving = !last.current;
@@ -220,11 +298,11 @@ export function useArtBackground(
 /** A card's handlers that put its artwork behind the pages once it is rested on. */
 export function useArtTarget(item: BaseItemDto) {
   const { client } = useSession();
-  const [on] = useSetting(settings.theme.artBackground);
-  const src = on ? artSrc(client, item) : undefined;
+  const [pages] = useSetting(settings.theme.artBackground);
+  const src = pages.length ? artSrc(client, item) : undefined;
   if (!src) return undefined;
   const rest = () => {
-    if (selectedSrc === src || restingOn === src) return;
+    if (!visible || selectedSrc === src || restingOn === src) return;
     clearTimeout(restTimer);
     restingOn = src;
     restTimer = setTimeout(() => {

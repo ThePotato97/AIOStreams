@@ -1,4 +1,5 @@
 import { makeRequest } from '../../utils/index.js';
+import { takeBasicAuthFromUrl } from '../../utils/http/index.js';
 import { config as appConfig } from '../../config/index.js';
 
 export interface XtreamLogin {
@@ -7,13 +8,18 @@ export interface XtreamLogin {
   password: string;
 }
 
-export class XtreamLoginError extends Error {}
+/** The provider's server failed us, rather than the request it was given. */
+export class XtreamError extends Error {}
+
+export class XtreamLoginError extends XtreamError {}
 
 export interface XtreamAccount {
   user_info?: {
     auth?: number | string;
     status?: string;
     allowed_output_formats?: unknown;
+    exp_date?: unknown;
+    max_connections?: unknown;
   };
   server_info?: { timezone?: string };
 }
@@ -43,7 +49,7 @@ export interface XtreamListing {
 }
 
 /** The server's address as entered, without a trailing slash or API path. */
-export function serverBase(server: string): string {
+export function serverAddress(server: string) {
   const trimmed = server.trim();
   const url = new URL(
     /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
@@ -55,7 +61,10 @@ export function serverBase(server: string): string {
   const path = url.pathname
     .replace(/\/(player_api|get|xmltv)\.php$/i, '')
     .replace(/\/+$/, '');
-  return `${url.origin}${path}`;
+  return {
+    base: `${url.origin}${path}`,
+    authorization: takeBasicAuthFromUrl(url),
+  };
 }
 
 /** A manifest's requests go first, as it has the least time, then a page's, then refreshes. */
@@ -131,9 +140,12 @@ function archiveStart(seconds: number, timeZone: string): string {
 
 export class XtreamClient {
   readonly base: string;
+  readonly authorization: string | undefined;
 
   constructor(private readonly login: XtreamLogin) {
-    this.base = serverBase(login.server);
+    const { base, authorization } = serverAddress(login.server);
+    this.base = base;
+    this.authorization = authorization;
   }
 
   get cacheKey(): string {
@@ -150,23 +162,31 @@ export class XtreamClient {
     for (const [key, value] of Object.entries(params))
       url.searchParams.set(key, value);
     return queueFor(this.base).run(lane, async () => {
-      const res = await makeRequest(url.toString(), {
-        timeout: appConfig.builtins.xtream.timeout,
-        headers: {
-          'User-Agent':
-            appConfig.builtins.xtream.userAgent ??
-            appConfig.http.defaultUserAgent,
-          Accept: 'application/json',
-        },
-      });
+      let res;
+      try {
+        res = await makeRequest(url.toString(), {
+          timeout: appConfig.builtins.xtream.timeout,
+          headers: {
+            'User-Agent':
+              appConfig.builtins.xtream.userAgent ??
+              appConfig.http.defaultUserAgent,
+            Accept: 'application/json',
+            ...(this.authorization && { Authorization: this.authorization }),
+          },
+        });
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new XtreamError(`Could not reach the Xtream server: ${reason}`);
+      }
       if (res.status === 401 || res.status === 403)
         throw new XtreamLoginError('The Xtream server refused the login');
-      if (!res.ok) throw new Error(`The Xtream server answered ${res.status}`);
+      if (!res.ok)
+        throw new XtreamError(`The Xtream server answered ${res.status}`);
       try {
         return (await res.json()) as T;
       } catch (err) {
         if (!(err instanceof SyntaxError)) throw err;
-        throw new Error('The Xtream server did not answer with JSON');
+        throw new XtreamError('The Xtream server did not answer with JSON');
       }
     });
   }

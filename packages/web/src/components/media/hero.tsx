@@ -8,6 +8,7 @@ import { Button, IconButton } from '@aiostreams/ui/button';
 import { Skeleton } from '@aiostreams/ui/skeleton';
 import { cn } from '@aiostreams/ui/core/styling';
 import { useMediaQuery } from '@aiostreams/ui/hooks/media-query';
+import { tvLayout } from '@/lib/device';
 import { useSession } from '@/lib/jellyfin/session';
 import { settings, useSetting } from '@/lib/settings';
 import { currentHost } from '@/lib/hosts';
@@ -46,7 +47,7 @@ const FOLLOW_DELAY_MS = 300;
 /** How long a title rests in the hero before its trailer starts. */
 const TRAILER_REST_MS = 2500;
 const HERO_BOX =
-  'relative -mt-[var(--top-bar,0px)] h-[max(26rem,75svh)] w-full overflow-hidden sm:h-[30rem] lg:-ms-[var(--side-bar,0px)] lg:h-[calc(max(36rem,53vh)+var(--top-bar,0px))] lg:w-[calc(100%+var(--side-bar,0px))]';
+  'relative -mt-[var(--top-bar,0px)] h-[max(26rem,75svh)] w-full overflow-hidden sm:h-[30rem] lg:-ms-[var(--side-bar,0px)] lg:h-[calc(var(--hero-height)+var(--top-bar,0px))] lg:w-[calc(100%+var(--side-bar,0px))]';
 const HERO_CONTENT =
   'absolute inset-x-0 bottom-0 space-y-4 px-4 pb-8 max-sm:pb-12 max-sm:text-center lg:start-[var(--side-bar,0px)] lg:max-w-3xl lg:ps-0 lg:pe-10 lg:pb-14';
 
@@ -56,12 +57,12 @@ function Shade() {
       <div
         data-ui="hero-shade"
         data-name="side"
-        className="absolute inset-0 bg-[--background] [mask-image:linear-gradient(to_right,black,rgb(0_0_0/0.7)_35%,transparent)] max-sm:hidden rtl:[mask-image:linear-gradient(to_left,black,rgb(0_0_0/0.7)_35%,transparent)]"
+        className="over-art absolute inset-0 bg-[--background] [mask-image:linear-gradient(to_right,black,rgb(0_0_0/0.7)_35%,transparent)] max-sm:hidden rtl:[mask-image:linear-gradient(to_left,black,rgb(0_0_0/0.7)_35%,transparent)]"
       />
       <div
         data-ui="hero-shade"
         data-name="bottom"
-        className="absolute inset-x-0 bottom-0 h-2/3 bg-[--background] [mask-image:linear-gradient(to_top,black,rgb(0_0_0/0.6),transparent)] max-sm:h-1/2"
+        className="over-art absolute inset-x-0 bottom-0 h-2/3 bg-[--background] [mask-image:linear-gradient(to_top,black,rgb(0_0_0/0.6),transparent)] max-sm:h-1/2"
       />
     </>
   );
@@ -109,7 +110,12 @@ function HeroTextSkeleton() {
 /** The hero's own box and shading, with its text and buttons blocked out. */
 function HeroSkeleton() {
   return (
-    <section aria-hidden data-ui="hero" data-loading className={HERO_BOX}>
+    <section
+      aria-hidden
+      data-ui="hero"
+      data-loading
+      className={cn('over-art', HERO_BOX)}
+    >
       <div className="absolute inset-0 animate-pulse bg-[--subtle]" />
       <Shade />
       <div className={HERO_CONTENT}>
@@ -621,7 +627,7 @@ function HeroTrailer({
       ref={setSpot}
       data-ui="hero-trailer"
       // Wide, so a trailer's own bars are cropped away, even where that runs past the hero's start.
-      className="pointer-events-none absolute end-0 top-0 aspect-[2.39/1] h-full"
+      className="over-art pointer-events-none absolute end-0 top-0 aspect-[2.39/1] h-full"
     >
       <div className="absolute -inset-px">
         {fades && (
@@ -778,7 +784,7 @@ export function Hero({
       ref={section}
       data-ui="hero"
       data-nav-top
-      className={cn(HERO_BOX, 'touch-pan-y touch-pinch-zoom')}
+      className={cn('over-art', HERO_BOX, 'touch-pan-y touch-pinch-zoom')}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => {
         setPaused(false);
@@ -804,7 +810,7 @@ export function Hero({
         data-ui="hero-art"
         // Fades out at its edge, where some GPUs draw the art's last row past
         // the shade. Not on the art's own box, which moves as the page scrolls.
-        className="absolute inset-0 [mask-image:linear-gradient(to_top,transparent,black_2px)]"
+        className="over-art absolute inset-0 [mask-image:linear-gradient(to_top,transparent,black_2px)]"
       >
         <div
           data-ui="hero-backdrops"
@@ -819,7 +825,7 @@ export function Hero({
               data-slide={role}
               className={cn(slideClass(role), role && 'z-[1]')}
             >
-              <BackdropFrame className="max-w-[calc(26rem*2.6)] sm:max-w-[calc(30rem*2.6)] lg:max-w-[calc(max(36rem,53vh)*2.6)]">
+              <BackdropFrame className="max-w-[calc(26rem*2.6)] sm:max-w-[calc(30rem*2.6)] lg:max-w-[calc(var(--hero-height)*2.6)]">
                 <Backdrops current={backdropSrc(client, item)} fade={!role} />
               </BackdropFrame>
             </div>
@@ -835,7 +841,7 @@ export function Hero({
           inert={!!role}
           className={slideClass(role)}
         >
-          <div data-ui="hero-content" className={HERO_CONTENT}>
+          <div data-ui="hero-content" data-nav-start className={HERO_CONTENT}>
             <HeroDetails
               item={item}
               overviewClass="line-clamp-2 sm:line-clamp-3 sm:text-base"
@@ -944,7 +950,7 @@ function FollowBackdrop({
       className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
     >
       {box}
-      <div data-ui="hero-art" className="absolute inset-0">
+      <div data-ui="hero-art" className="over-art absolute inset-0">
         <BackdropFrame className={cn('max-w-[calc(100vh*2.6)]', fade)}>
           <Backdrops current={src} />
         </BackdropFrame>
@@ -963,7 +969,7 @@ function FollowDetails({ item }: { item: BaseItemDto }) {
       // Three lines kept, so the title does not jump as details arrive.
       overviewClass="line-clamp-3 h-[3lh] sm:text-base"
       // On a TV it shows the card with focus, which Select already opens.
-      actions={!currentHost().tv}
+      actions={!tvLayout()}
     />
   );
 }
@@ -1065,7 +1071,7 @@ export function FollowHero({
         <section
           data-ui="hero"
           data-follow
-          className="flex h-[var(--hero-h)] flex-none flex-col justify-end"
+          className="over-art flex h-[var(--hero-h)] flex-none flex-col justify-end"
         >
           <div
             data-ui="hero-content"

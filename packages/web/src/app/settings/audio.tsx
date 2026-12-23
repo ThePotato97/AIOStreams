@@ -4,7 +4,7 @@ import { Combobox } from '@aiostreams/ui/combobox';
 import { Switch } from '@aiostreams/ui/switch';
 import { Slider } from '@aiostreams/ui/slider';
 import { currentHost } from '@/lib/hosts';
-import { useShellInfo, shellHost } from '@/lib/hosts/shell';
+import { shellHost, useShellInfo } from '@/lib/hosts/shell';
 import { useAudioDevices } from '@/lib/hosts/shell/desktop';
 import { audioTypes, type AudioType } from '@/lib/playback/audio-tracks';
 import {
@@ -21,6 +21,7 @@ import {
 import {
   settings,
   useSetting,
+  useSettingsLayer,
   AUDIO_DELAY_LIMIT_MS,
   AUDIO_DELAY_STEP_MS,
   DIALOGUE_BOOSTS,
@@ -30,12 +31,7 @@ import {
   type PassthroughFormat,
 } from '@/lib/settings';
 import { SettingsCard } from './_components/settings-card';
-import {
-  languageOptions,
-  LanguageList,
-  onDevice,
-  onAccount,
-} from './_components/common';
+import { languageOptions, LanguageList } from './_components/common';
 
 const audioTypeOptions = (): { value: AudioType; label: string }[] => [
   { value: 'main', label: t`Main` },
@@ -68,7 +64,8 @@ export function AudioSection() {
       <SettingsCard
         name="language"
         title={t`Language`}
-        description={onAccount(locked)}
+        holds="server"
+        locked={locked}
       >
         <fieldset disabled={locked} className="contents">
           <LanguageList
@@ -108,21 +105,16 @@ export function AudioSection() {
           )}
           <Switch
             side="right"
-            label={t`Remember picks per show`}
-            help={t`An audio track you pick while watching a show sets the language for its other episodes. Picking what the settings above would play forgets it.`}
+            label={t`Remember picks`}
+            help={t`An audio track you pick plays again the next time you watch that title, and in a show's other episodes. Picking what the settings above would play forgets it.`}
             value={prefs.RememberAudioSelections !== false}
             onValueChange={(v) => update({ RememberAudioSelections: v })}
           />
         </fieldset>
       </SettingsCard>
-      {shellHost() ? (
-        <>
-          <OutputCard />
-          <SoundCard />
-        </>
-      ) : (
-        <HeadphonesCard />
-      )}
+      <OutputCard />
+      <SoundCard />
+      {!shellHost() && <HeadphonesCard />}
     </>
   );
 }
@@ -138,31 +130,36 @@ const FORMAT_LABELS: Record<PassthroughFormat, string> = {
 /* eslint-enable lingui/no-unlocalized-strings */
 
 function OutputCard() {
-  const android = currentHost().name === 'android-app';
+  const options = currentHost().playerOptions ?? [];
   const [audioChannels, setAudioChannels] = useSetting(settings.audio.channels);
   const [passthrough, setPassthrough] = useSetting(settings.audio.passthrough);
   const [formats, setFormats] = useSetting(settings.audio.passthroughFormats);
   const [ac3Encode, setAc3Encode] = useSetting(settings.audio.ac3Encode);
   const info = useShellInfo();
-  const passing = passthrough !== 'off';
+  const layer = useSettingsLayer();
+  const passes = options.includes('passthrough');
+  const auto = options.includes('passthrough-auto');
+  const passing = passes && passthrough !== 'off';
   return (
-    <SettingsCard name="output" title={t`Output`} description={onDevice()}>
-      {!android && <AudioDeviceSelect />}
-      <Select
-        label={t`Channels`}
-        help={
-          android
-            ? t`What the sound is played for. The Dolby Atmos choices render Atmos and surround sound for this device's own speakers or for headphones; Automatic picks between them from the output in use, and passes through or decodes for HDMI and receivers as before.`
-            : t`What your speakers or receiver take. Surround sound with more is mixed down, with its dialogue kept in.`
-        }
-        options={audioChannelChoices().map((c) => ({
-          value: c,
-          label: audioChannelLabel(c),
-        }))}
-        value={audioChannels}
-        onValueChange={(v) => setAudioChannels(v as AudioChannels)}
-      />
-      {android ? (
+    <SettingsCard name="output" title={t`Output`} holds="device">
+      {options.includes('audio-device') && !layer && <AudioDeviceSelect />}
+      {options.includes('audio-channels') && (
+        <Select
+          label={t`Channels`}
+          help={
+            currentHost().name === 'android-app'
+              ? t`What the sound is played for. The Dolby Atmos choices render Atmos and surround sound for this device's own speakers or for headphones; Automatic picks between them from the output in use, and passes through or decodes for HDMI and receivers as before.`
+              : t`What your speakers or receiver take. Surround sound with more is mixed down, with its dialogue kept in.`
+          }
+          options={audioChannelChoices().map((c) => ({
+            value: c,
+            label: audioChannelLabel(c),
+          }))}
+          value={audioChannels}
+          onValueChange={(v) => setAudioChannels(v as AudioChannels)}
+        />
+      )}
+      {passes && auto && (
         <Select
           label={t`Pass surround audio through`}
           help={passthroughHelp(passthrough)}
@@ -170,7 +167,8 @@ function OutputCard() {
           value={passthrough}
           onValueChange={(v) => setPassthrough(v as Passthrough)}
         />
-      ) : (
+      )}
+      {passes && !auto && (
         <Switch
           side="right"
           label={t`Pass surround audio through`}
@@ -238,7 +236,7 @@ function AudioDeviceSelect() {
 function HeadphonesCard() {
   const [headphones, setHeadphones] = useSetting(settings.audio.headphones);
   return (
-    <SettingsCard name="headphones" title={t`Sound`} description={onDevice()}>
+    <SettingsCard name="headphones" title={t`Sound`} holds="device">
       <Switch
         side="right"
         label={t`Headphones`}
@@ -251,38 +249,45 @@ function HeadphonesCard() {
 }
 
 function SoundCard() {
+  const options = currentHost().playerOptions ?? [];
   const [boost, setBoost] = useSetting(settings.audio.dialogueBoost);
   const [nightMode, setNightMode] = useSetting(settings.audio.nightMode);
   const [delay, setDelay] = useSetting(settings.audio.delayMs);
   const delayLabel = audioDelayLabel(delay);
   return (
-    <SettingsCard name="sound" title={t`Sound`} description={onDevice()}>
-      <Select
-        label={t`Dialogue boost`}
-        help={t`Raises the centre channel, where surround sound puts dialogue. Not for sound passed through.`}
-        options={DIALOGUE_BOOSTS.map((db) => ({
-          value: String(db),
-          label: dialogueLabel(db),
-        }))}
-        value={String(boost)}
-        onValueChange={(v) => setBoost(Number(v))}
-      />
-      <Switch
-        side="right"
-        label={t`Night mode`}
-        help={t`Evens out loud and quiet scenes, for listening at a low volume. Not for sound passed through.`}
-        value={nightMode}
-        onValueChange={setNightMode}
-      />
-      <Slider
-        label={t`Delay: ${delayLabel}`}
-        help={t`Below zero plays the sound earlier, as for wireless headphones that lag behind the picture.`}
-        min={-AUDIO_DELAY_LIMIT_MS}
-        max={AUDIO_DELAY_LIMIT_MS}
-        step={AUDIO_DELAY_STEP_MS}
-        value={[delay]}
-        onValueChange={([v]) => setDelay(v)}
-      />
+    <SettingsCard name="sound" title={t`Sound`} holds="device">
+      {options.includes('dialogue-boost') && (
+        <Select
+          label={t`Dialogue boost`}
+          help={t`Raises the centre channel, where surround sound puts dialogue. Not for sound passed through.`}
+          options={DIALOGUE_BOOSTS.map((db) => ({
+            value: String(db),
+            label: dialogueLabel(db),
+          }))}
+          value={String(boost)}
+          onValueChange={(v) => setBoost(Number(v))}
+        />
+      )}
+      {options.includes('night-mode') && (
+        <Switch
+          side="right"
+          label={t`Night mode`}
+          help={t`Evens out loud and quiet scenes, for listening at a low volume. Not for sound passed through.`}
+          value={nightMode}
+          onValueChange={setNightMode}
+        />
+      )}
+      {options.includes('audio-delay') && (
+        <Slider
+          label={t`Delay: ${delayLabel}`}
+          help={t`Below zero plays the sound earlier, as for wireless headphones that lag behind the picture.`}
+          min={-AUDIO_DELAY_LIMIT_MS}
+          max={AUDIO_DELAY_LIMIT_MS}
+          step={AUDIO_DELAY_STEP_MS}
+          value={[delay]}
+          onValueChange={([v]) => setDelay(v)}
+        />
+      )}
     </SettingsCard>
   );
 }

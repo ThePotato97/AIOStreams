@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import {
   allSourcesOf,
+  chooseReleaseFile,
   config as appConfig,
   createLogger,
   encodeItemId,
@@ -101,7 +102,7 @@ async function locate(
         req,
         pointer.uuid,
         pointer.encryptedPassword,
-        pointer.persona
+        pointer.profile
       )) ?? undefined;
     if (!ctx) return null;
   }
@@ -134,7 +135,7 @@ async function locate(
     const norm = rawMsid.replace(/-/g, '').toLowerCase();
     if (norm !== itemId && norm !== playedId) requestedMsid = norm;
   }
-  // No persona check: personas on the same variants share a memo and its session.
+  // No profile check: profiles on the same variants share a memo and its session.
   const scope =
     opts.bySession && session?.scope && session.uuid === ctx.uuid
       ? session.scope
@@ -246,6 +247,8 @@ function playSupportOf(req: Request): PlaySupport {
   return {
     headers: body.EnableRequiredHttpHeaders === true,
     youtube: body.EnableYouTube === true,
+    torrent: body.EnableTorrents === true,
+    usenet: body.EnableUsenet === true,
   };
 }
 
@@ -300,14 +303,18 @@ async function playbackInfo(req: Request, res: Response) {
     : undefined;
   if (named && !memo.sources.includes(named)) {
     memo.sources.push(named);
-    await writePlaybackMemo(memo, loc.ctx.scope(), loc.ctx.persona?.id);
+    await writePlaybackMemo(
+      memo,
+      loc.ctx.scope(),
+      loc.ctx.profile.id || undefined
+    );
   }
   if (req.jf)
     await writeClientSession(
       req.jf.token,
       memo,
       loc.ctx.scope(),
-      loc.ctx.persona?.id
+      loc.ctx.profile.id || undefined
     );
   const target = loc.requestedMsid ?? offered[0].msid;
   if (bodyOf(req).SkipSubtitles !== true)
@@ -330,6 +337,28 @@ async function playbackInfo(req: Request, res: Response) {
 router.get('/Items/:itemId/PlaybackInfo', jfOptional(playbackInfo));
 router.post('/Items/:itemId/PlaybackInfo', jfOptional(playbackInfo));
 router.get('/Items/:itemId/MediaSources', jfOptional(playbackInfo));
+
+async function chooseFile(req: Request, res: Response) {
+  const loc = await locate(req, param(req, 'itemId'));
+  const files = bodyOf(req).Files;
+  const memo = loc && Array.isArray(files) ? await ensureMemo(loc) : null;
+  if (!loc || !memo || !Array.isArray(files)) {
+    res.status(404).json({ Message: 'Item not found' });
+    return;
+  }
+  const source = pickSource(memo, loc.requestedMsid);
+  const index = await chooseReleaseFile(
+    source?.filename ?? source?.extension.folderName ?? '',
+    files.map((f: { Name?: unknown; Size?: unknown }) => ({
+      name: String(f.Name ?? ''),
+      size: Number(f.Size) || 0,
+    })),
+    memo.titleMetadata
+  );
+  res.json({ Index: index ?? null });
+}
+
+router.post('/Items/:itemId/ChooseFile', jfOptional(chooseFile));
 
 async function streamHandler(req: Request, res: Response) {
   const loc = await locate(req, param(req, 'itemId'), { bySession: true });

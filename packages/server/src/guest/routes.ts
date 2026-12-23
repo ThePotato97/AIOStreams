@@ -20,6 +20,7 @@ import {
   type PlaybackMemo,
   isMemoFresh,
   openNativeUsenetStream,
+  decodeEngineStream,
   encryptString,
   decryptString,
   sharedBackend,
@@ -404,7 +405,7 @@ async function lookupRecord(
       req,
       user.uuid,
       user.payload.p,
-      user.persona?.id
+      user.profile.id
     );
   } finally {
     req.userIp = guestIp;
@@ -1214,7 +1215,11 @@ function withoutLogin(url: URL, headers: Record<string, string>): URL {
   bare.password = '';
   return bare;
 }
-/** The token of AIOStreams' own usenet stream URL (`/api/v1/usenet/stream/:token`), if it is one. */
+/**
+ * The token of AIOStreams' own usenet stream URL, if it is one: the engine's
+ * route (`/api/v1/engine/stream/:token`, which also serves torrents) or the
+ * older `/api/v1/usenet/stream/:token`.
+ */
 function nativeUsenetToken(url: URL): string | null {
   const own = [config.bootstrap.baseUrl, config.party.internalUrl]
     .filter((u): u is string => !!u)
@@ -1224,9 +1229,12 @@ function nativeUsenetToken(url: URL): string | null {
     .find((u) => u.origin === url.origin)!
     .pathname.replace(/\/+$/, '');
   const m = new RegExp(
-    `^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/api/v1/usenet/stream/([^/]+)`
+    `^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/api/v1/(engine|usenet)/stream/([^/]+)`
   ).exec(url.pathname);
-  return m ? decodeURIComponent(m[1]) : null;
+  if (!m) return null;
+  const token = decodeURIComponent(m[2]);
+  // Only a usenet token is read in-process; a torrent streams like any URL.
+  return decodeEngineStream(token)?.kind === 'usenet' ? token : null;
 }
 /**
  * Opens the pinned stream; when it stops working (expired link, error,

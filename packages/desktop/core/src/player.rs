@@ -17,7 +17,7 @@ use crate::playback::{
 };
 use crate::sound::{self, Filters, Sound};
 use crate::thumbnails::Previews;
-use crate::upscale::Upscale;
+use crate::upscale::{DisplayProbe, Upscale};
 
 pub type Emit = Arc<dyn Fn(Outbound) + Send + Sync>;
 
@@ -43,8 +43,10 @@ const VIDEO_GAMMA: u64 = 1002;
 const VIDEO_PRIMARIES: u64 = 1003;
 /// Observed for the app's picture-in-picture window.
 const VIDEO_ASPECT: u64 = 1004;
+/// Observed for the graphics card's upscaling, which fills the screen the window is on.
+const DISPLAY_NAMES: u64 = 1005;
 /// Observed for Atmos objects that end up on an output that can't play them.
-const CURRENT_AO: u64 = 1005;
+const CURRENT_AO: u64 = 1006;
 /// FFmpeg's decoders that give Atmos objects, for an output that takes them (`ad`).
 const ATMOS_DECODERS: &str = "libatmos_truehd,libatmos_eac3";
 
@@ -95,11 +97,8 @@ impl SubtitleScale {
 
     fn value(&self) -> Option<String> {
         let scale = self.scale?;
-        Some(if self.picture {
-            "1".into()
-        } else {
-            scale.to_string()
-        })
+        // Pictures only shrink: grown ones blur and can run off the screen.
+        Some(if self.picture { scale.min(1.0) } else { scale }.to_string())
     }
 }
 
@@ -221,6 +220,7 @@ struct Wanted {
     /// mpv.conf turns off by choosing a tone mapping itself.
     dolby_vision_dm: bool,
     upscaling: AtomicBool,
+    super_resolution: AtomicBool,
     /// Until the event thread has applied it.
     sound: Mutex<Option<Sound>>,
 }
@@ -262,6 +262,7 @@ impl Player {
         auto_cache: Option<u64>,
         playback: Playback,
         upscaling_hook: PathBuf,
+        display: Option<DisplayProbe>,
         emit: Emit,
     ) -> Result<Self, String> {
         let mpv = Arc::new(Mpv::new(library, defaults)?);
@@ -280,6 +281,9 @@ impl Player {
         mpv.observe("video-params/primaries", Kind::String, VIDEO_PRIMARIES)?;
         mpv.observe("video-params/aspect", Kind::Double, VIDEO_ASPECT)?;
         mpv.observe("current-ao", Kind::String, CURRENT_AO)?;
+        if display.is_some() {
+            mpv.observe("display-names", Kind::String, DISPLAY_NAMES)?;
+        }
         let versions = (text(&mpv, "mpv-version"), text(&mpv, "ffmpeg-version"));
         log::info!(
             "mpv started version=\"{}\" ffmpeg={}",
@@ -294,6 +298,7 @@ impl Player {
             dolby_vision: AtomicBool::new(true),
             dolby_vision_dm: playback.dolby_vision_dm,
             upscaling: AtomicBool::new(false),
+            super_resolution: AtomicBool::new(false),
             sound: Mutex::new(None),
         });
         let ac3_encoder = sound::encodes_ac3(&mpv);
@@ -306,7 +311,7 @@ impl Player {
                 let (mpv, emit, quit) = (mpv.clone(), emit.clone(), quit.clone());
                 let wanted = wanted.clone();
                 let (subtitles, reference) = (subtitles.clone(), reference.clone());
-                let upscale = Upscale::new(upscaling_hook);
+                let upscale = Upscale::new(upscaling_hook, display);
                 move || pump(&mpv, &emit, &quit, &wanted, &subtitles, &reference, upscale)
             })
             .map_err(|e| e.to_string())?;
@@ -378,6 +383,13 @@ impl Player {
     pub fn set_upscaling(&self, on: bool) {
         if self.wanted.upscaling.swap(on, Ordering::SeqCst) != on {
             log::info!("set upscaling={on}");
+            self.mpv.wakeup();
+        }
+    }
+
+    pub fn set_super_resolution(&self, on: bool) {
+        if self.wanted.super_resolution.swap(on, Ordering::SeqCst) != on {
+            log::info!("set super-resolution={on}");
             self.mpv.wakeup();
         }
     }
@@ -617,6 +629,7 @@ impl Player {
         }
         self.set_dolby_vision(settings.dolby_vision);
         self.set_upscaling(settings.upscaling);
+        self.set_super_resolution(settings.super_resolution);
         self.set_sound(settings.sound);
     }
 
@@ -685,7 +698,7 @@ impl Player {
         showing_ms: Option<f64>,
         local: &dyn Fn(&str) -> bool,
     ) -> Result<(), String> {
-        playback::check_url(url, local)?;
+        playback::check_video(url, local)?;
         self.previews.want(url, headers, position_ms, showing_ms);
         Ok(())
     }
@@ -901,7 +914,7 @@ fn reader_error(prefix: &str, level: &str, text: &str) -> Option<String> {
     }
 }
 
-/// Keeps a picture subtitle at its own size as the shown subtitle or the file's tracks change.
+/// Keeps a picture subtitle from growing as the shown subtitle or the file's tracks change.
 fn follow_subtitle(mpv: &Mpv, subtitles: &Mutex<SubtitleScale>, name: &str, value: &Value) {
     let Ok(mut s) = subtitles.lock() else { return };
     match name {
@@ -965,7 +978,11 @@ fn pump(
             sound = next;
             filters.apply(mpv, sound);
         }
-        upscale.set(mpv, wanted.upscaling.load(Ordering::SeqCst));
+        upscale.set(
+            mpv,
+            wanted.upscaling.load(Ordering::SeqCst),
+            wanted.super_resolution.load(Ordering::SeqCst),
+        );
         if let Some(event) = mpv.wait_event(throttle.wait().as_secs_f64(), json) {
             match event {
                 Event::Shutdown => break,
@@ -1076,6 +1093,9 @@ fn pump(
                 } => emit(Outbound::VideoAspect {
                     aspect: value.as_f64(),
                 }),
+                Event::Property {
+                    id: DISPLAY_NAMES, ..
+                } => upscale.display_changed(mpv),
                 Event::Property { name, value, .. } => {
                     follow_subtitle(mpv, subtitles, &name, &value);
                     if name == "track-list"

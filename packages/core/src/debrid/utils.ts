@@ -33,6 +33,7 @@ import { partial_ratio } from 'fuzzball';
 import { ParsedResult } from '@aiostreams/release-parser';
 import { parseTorrentTitleCached } from '../parser/title.js';
 import { unwrapProxyUrl } from '../proxy/token.js';
+import { ServiceCapabilityToggles } from '../db/schemas.js';
 
 const logger = createLogger('debrid');
 
@@ -65,6 +66,8 @@ const NZB_URL_SHAPES: ReadonlyArray<{
   /** Params retained in the hashed URL; all must be present for a match. */
   keep: readonly string[];
   matches?: (params: URLSearchParams) => boolean;
+  /** The kept params stay the same from one search to the next. */
+  stable: boolean;
 }> = [
   {
     // newznab t=get / t=g requests. `t` is kept as part of the canonical form,
@@ -72,17 +75,18 @@ const NZB_URL_SHAPES: ReadonlyArray<{
     pathSuffix: '/api',
     keep: ['t', 'id'],
     matches: (params) => ['get', 'g'].includes(params.get('t')!),
+    stable: true,
   },
   // prowlarr nzb urls
-  { pathSuffix: '/download', keep: ['link'] },
-  { pathSuffix: '/getnzb', keep: ['id'] },
+  { pathSuffix: '/download', keep: ['link'], stable: false },
+  { pathSuffix: '/getnzb', keep: ['id'], stable: true },
 ];
 
 const md5 = (value: string): string =>
   createHash('md5').update(value).digest('hex');
 
 /** The URL reduced to its identifying params, when it has a known shape. */
-function shapedNzbUrl(url: string): string | undefined {
+function shapeOf(url: string): { url: string; stable: boolean } | undefined {
   try {
     const u = new URL(url);
     const pathName = u.pathname.replace(/\/$/, '');
@@ -95,10 +99,14 @@ function shapedNzbUrl(url: string): string | undefined {
           u.searchParams.delete(key);
         }
       }
-      return u.toString();
+      return { url: u.toString(), stable: shape.stable };
     }
   } catch {}
   return undefined;
+}
+
+function shapedNzbUrl(url: string): string | undefined {
+  return shapeOf(url)?.url;
 }
 
 /**
@@ -111,21 +119,36 @@ export function hashNzbUrl(url: string, clean: boolean = true): string {
   return md5(shaped ?? url);
 }
 
-/** {@link hashNzbUrl}'s default, and whether the URL had a known shape. */
+/**
+ * {@link hashNzbUrl}'s default, and whether it names the NZB beyond one
+ * search.
+ */
 export function canonicalNzbHash(url: string): {
   hash: string;
-  known: boolean;
+  stable: boolean;
 } {
   const source = unwrapProxyUrl(url);
-  const shaped = shapedNzbUrl(source);
-  return shaped
-    ? { hash: md5(shaped), known: true }
-    : { hash: md5(cleanNzbUrl(source)), known: false };
+  const shape = shapeOf(source);
+  return shape
+    ? { hash: md5(shape.url), stable: shape.stable }
+    : { hash: md5(cleanNzbUrl(source)), stable: false };
 }
 
 /** The hash a service that cleans the URL it is sent files the NZB under. */
 export function sentNzbHash(url: string): string {
   return md5(shapedNzbUrl(url) ?? cleanNzbUrl(url));
+}
+
+/**
+ * A Prowlarr result's hash: Prowlarr encrypts its download links afresh on
+ * every search, while the indexer's guid for the release stays the same.
+ */
+export function prowlarrNzbHash(
+  url: string,
+  indexer: string,
+  guid: string
+): string {
+  return md5(`${URL.parse(url)?.origin ?? ''}|${indexer}|${guid}`);
 }
 
 /**
@@ -193,6 +216,7 @@ export const BuiltinDebridServices = z.array(
   z.object({
     id: z.enum(constants.BUILTIN_SUPPORTED_SERVICES),
     credential: z.string(),
+    capabilities: ServiceCapabilityToggles.optional(),
   })
 );
 
@@ -214,20 +238,12 @@ interface BaseFile {
 
 export interface Torrent extends BaseFile {
   type: 'torrent';
-  downloadUrl?: string;
-  sources: string[];
-  hash: string;
-  files?: DebridFile[];
-  // magnet?: string;
-  private?: boolean;
-}
-
-export interface UnprocessedTorrent extends BaseFile {
-  type: 'torrent';
+  /** Unknown until its `.torrent` is fetched, for some indexers' results. */
   hash?: string;
   guid?: string;
   downloadUrl?: string;
   sources: string[];
+  files?: DebridFile[];
   private?: boolean;
   serviceItemId?: string;
 }
@@ -237,7 +253,6 @@ export interface NZB extends BaseFile {
   hash: string;
   nzb: string;
   easynewsUrl?: string;
-  zyclopsHealth?: string;
   serviceItemId?: string;
   releaseKey?: string;
   infoUrl?: string;
@@ -853,6 +868,23 @@ async function saveReport(
   }
 }
 
+export async function chooseReleaseFile(
+  title: string,
+  files: { name: string; size: number }[],
+  metadata?: TitleMetadata
+): Promise<number | undefined> {
+  const listed = files.map((file, index) => ({ ...file, index }));
+  const parsed = await parseFileNames(selectableFileNames(title, listed));
+  const picked = await selectFileInTorrentOrNZB(
+    { type: 'usenet', nzb: '', hash: '', title, size: 0 },
+    { id: '', status: 'downloaded', files: listed },
+    parsed,
+    metadata
+  );
+  const index = picked?.index;
+  return index !== undefined && index >= 0 ? index : undefined;
+}
+
 export const VIDEO_FILE_EXTENSIONS = [
   '.3g2',
   '.3gp',
@@ -1080,7 +1112,9 @@ export function generatePlaybackUrl(
 
 /** Marker that prefixes the path of a playback URL we generated. */
 export const PLAYBACK_PATH_PREFIX = '/api/v1/debrid/playback/';
-/** The built-in usenet engine's stream route, which a playback URL resolves to. */
+/** The engine's stream route (usenet, torrent, qBittorrent), which a playback URL resolves to. */
+export const ENGINE_STREAM_PATH_PREFIX = '/api/v1/engine/stream/';
+/** Usenet links handed out before streams moved to the engine route. */
 export const USENET_STREAM_PATH_PREFIX = '/api/v1/usenet/stream/';
 /** The library's "refresh" entry, an action rather than a stream. */
 export const LIBRARY_REFRESH_PATH_PREFIX = '/builtins/library/refresh/';
@@ -1141,6 +1175,7 @@ export function withPlayPath(
   if (
     !url.includes(PLAYBACK_PATH_PREFIX) &&
     !url.includes(constants.BUILTIN_PROXY_PATH_PREFIX) &&
+    !url.includes(ENGINE_STREAM_PATH_PREFIX) &&
     !url.includes(USENET_STREAM_PATH_PREFIX) &&
     !url.includes(LIBRARY_REFRESH_PATH_PREFIX)
   ) {

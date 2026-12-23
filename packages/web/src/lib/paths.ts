@@ -22,7 +22,14 @@ export const to = {
     const query = params.toString();
     return `/live${query ? `?${query}` : ''}`;
   },
-  settings: (tab?: string) => (tab ? `/settings?tab=${tab}` : '/settings'),
+  /** `who` is a user id, or everyone's, whose settings to show instead of this device's. */
+  settings: (tab?: string, who?: string) => {
+    const params = new URLSearchParams();
+    if (tab) params.set('tab', tab);
+    if (who) params.set('for', who);
+    const query = params.toString();
+    return `/settings${query ? `?${query}` : ''}`;
+  },
   search: (term?: string) =>
     term ? `/search?q=${encodeURIComponent(term)}` : '/search',
   discover: (
@@ -45,6 +52,16 @@ export const to = {
     `/play/${itemId}?source=${sourceId}${startMs ? `&start=${Math.round(startMs)}` : ''}${playlist ? `&playlist=${playlist}` : ''}`,
   trailer: (itemId: string, index = 0) =>
     `/play/trailer/${itemId}${index ? `?trailer=${index}` : ''}`,
+  /** A pasted address, magnet or info hash, played outside any title. */
+  link: (
+    text: string,
+    {
+      name,
+      startMs,
+      request,
+    }: { name?: string; startMs?: number; request?: string } = {}
+  ) =>
+    `/play/link?url=${encodeURIComponent(text)}${name ? `&name=${encodeURIComponent(name)}` : ''}${startMs ? `&start=${Math.round(startMs)}` : ''}${request ? `&request=${encodeURIComponent(request)}` : ''}`,
 };
 
 /** An episode has no page of its own; it opens its show at its season. */
@@ -83,6 +100,8 @@ interface NavigateOptions {
   replace?: boolean;
   keepScroll?: boolean;
   fromHero?: boolean;
+  /** Slides in over this page, as a title does. */
+  over?: boolean;
 }
 
 type Push = (path: string, opts: NavigateOptions) => void;
@@ -101,14 +120,21 @@ export function setNavigator(fn: Push, fresh: Restart): void {
   restart = fresh;
 }
 
+/** Whether `path` names the page shown, whatever its query. */
+export const isShown = (path: string) =>
+  path.split('?')[0] === location.hash.slice(1).split('?')[0];
+
 export function navigate(path: string, opts: NavigateOptions = {}) {
-  const pathname = path.split('?')[0];
   const opensTitle =
-    pathname.startsWith(to.item('')) &&
-    pathname !== location.hash.slice(1).split('?')[0] &&
+    path.startsWith(to.item('')) &&
+    !isShown(path) &&
     !opts.replace &&
     !opts.keepScroll;
-  if (opensTitle) openPage(() => push(path, opts), opts.fromHero);
+  if (opensTitle || opts.over)
+    openPage(() => push(path, opts), {
+      fromHero: opts.fromHero,
+      title: opensTitle,
+    });
   else push(path, opts);
 }
 

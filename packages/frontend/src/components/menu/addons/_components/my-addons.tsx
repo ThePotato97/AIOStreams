@@ -29,6 +29,7 @@ import {
   LuLink,
   LuSettings,
   LuArrowLeft,
+  LuStore,
 } from 'react-icons/lu';
 import { IoExtensionPuzzle } from 'react-icons/io5';
 import { ReorderModal } from './reorder-modal';
@@ -225,9 +226,11 @@ function hostOf(url: string | undefined): string | undefined {
 export function MyAddons({
   onEdit,
   onAddCustom,
+  onBrowse,
 }: {
   onEdit: (preset: any, presetMetadata: any) => void;
   onAddCustom?: () => void;
+  onBrowse: () => void;
 }) {
   const { userData, setUserData } = useUserData();
   const { status } = useStatus();
@@ -517,7 +520,8 @@ export function MyAddons({
       />
     );
   };
-  const listClass = 'grid grid-cols-1 gap-1.5 xl:grid-cols-2 3xl:grid-cols-3';
+  const listClass =
+    'grid grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))] gap-1.5';
   const pillClass = (active: boolean, activeClass: string) =>
     cn(
       'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
@@ -529,18 +533,31 @@ export function MyAddons({
   return (
     <>
       <SettingsCard
+        id="presets"
         title="My Addons"
         description="Manage your installed addons. Reorder, batch edit, or categorise by type."
         action={
-          <IconButton
-            rounded
-            intent="primary-subtle"
-            icon={<LuArrowUpDown className="w-5 h-5" />}
-            onClick={() => reorderModal.open()}
-            disabled={userData.presets.length < 2}
-            title="Reorder priority"
-            aria-label="Reorder priority"
-          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              rounded
+              size="sm"
+              intent="primary-subtle"
+              leftIcon={<LuStore className="h-4 w-4" />}
+              onClick={onBrowse}
+            >
+              Browse addons
+            </Button>
+            <Button
+              rounded
+              size="sm"
+              intent="gray-outline"
+              leftIcon={<LuArrowUpDown className="h-4 w-4" />}
+              onClick={() => reorderModal.open()}
+              disabled={userData.presets.length < 2}
+            >
+              Reorder
+            </Button>
+          </div>
         }
       >
         {userData.presets.length === 0 ? (

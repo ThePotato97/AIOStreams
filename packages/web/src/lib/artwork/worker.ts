@@ -1,5 +1,6 @@
 import type { ShrinkJob, ShrinkReply, WashJob } from './messages';
 import { readImage, writeImage } from '@/lib/cache/store';
+import { atOnce } from './pieces';
 import {
   drawWash,
   GRID_H,
@@ -263,7 +264,7 @@ async function shrink({
   }
   const bitmap = await createImageBitmap(canvas);
   later.push({ url, width, height, canvas, copy: save ? copy : null });
-  if (later.length > LATER_MAX) later.shift();
+  if (later.length > LATER_MAX) release(later.shift()!.canvas);
   return { id, bitmap };
 }
 
@@ -311,7 +312,7 @@ async function makeWashOf({
       GRID_W,
       GRID_H
     );
-    return makeWash(ctx.getImageData(0, 0, GRID_W, GRID_H).data);
+    return atOnce(makeWash(ctx.getImageData(0, 0, GRID_W, GRID_H).data));
   } finally {
     image.close();
   }
@@ -335,7 +336,7 @@ async function wash(job: WashJob): Promise<ShrinkReply> {
   // eslint-disable-next-line lingui/no-unlocalized-strings -- only logged
   if (!ctx) return { id: job.id, error: 'no 2d context', unsupported: true };
   washPixels ??= ctx.createImageData(WASH_W, WASH_H);
-  drawWash(made, washPixels.data);
+  atOnce(drawWash(made, washPixels.data));
   ctx.putImageData(washPixels, 0, 0);
   return {
     id: job.id,
@@ -360,6 +361,12 @@ const LATER_MAX = 60;
 let active = 0;
 let encoding = false;
 
+/** Frees a canvas's pixels now, which the worker's collector doesn't count and seldom gets to. */
+function release(canvas: OffscreenCanvas) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 async function encodeLater() {
   if (encoding) return;
   encoding = true;
@@ -369,6 +376,7 @@ async function encodeLater() {
       const blob = await canvas
         .convertToBlob({ type: 'image/webp', quality: 0.92 })
         .catch(() => null);
+      release(canvas);
       if (!blob) continue;
       if (copy)
         void writeImage(copy, blob.type, blob).then(

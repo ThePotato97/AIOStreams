@@ -192,7 +192,7 @@ export async function unlinkSimkl(owner: SimklOwner): Promise<void> {
 const lanes = new Map<string, Promise<unknown>>();
 
 function inLane<T>(owner: SimklOwner, fn: () => Promise<T>): Promise<T> {
-  const key = `${owner.uuid}\u0000${owner.persona}`;
+  const key = `${owner.uuid}\u0000${owner.profile}`;
   const prev = lanes.get(key) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(fn);
   lanes.set(key, next);

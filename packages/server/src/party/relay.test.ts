@@ -35,9 +35,11 @@ vi.mock('@aiostreams/core', async () => {
   const { SyncGroup } = await import('../../../core/src/sync/group.js');
   const { PARTY_LIMITS, PARTY_PROTOCOL } =
     await import('../../../core/src/sync/protocol.js');
+  const { isSeparate } = await import('../../../core/src/utils/profiles.js');
   const backend = new MemoryBackend();
   return {
     createLogger: quiet,
+    isSeparate,
     sharedBackend: () => backend,
     SharedTx,
     andThen,
@@ -63,11 +65,16 @@ vi.mock('@aiostreams/core', async () => {
 vi.mock('../routes/jellyfin/context.js', () => ({
   userForToken: async (token: string) =>
     token === 'owner-token'
-      ? { uuid: 'owner-uuid', userId: 'owner', userData: {} }
+      ? {
+          uuid: 'owner-uuid',
+          userId: 'owner',
+          userData: {},
+          profile: { id: '', name: 'account' },
+        }
       : null,
 }));
 vi.mock('../routes/jellyfin/users.js', () => ({
-  accountName: () => 'account',
+  profileName: () => 'account',
 }));
 
 import { PARTY_LIMITS, PARTY_PROTOCOL } from '@aiostreams/core';

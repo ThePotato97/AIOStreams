@@ -189,7 +189,7 @@ vi.mock('@aiostreams/core', async () => ({
 vi.mock('../routes/jellyfin/context.js', () => ({
   userForToken: async (token: string) =>
     token === 'host-token'
-      ? { uuid: 'owner', payload: { p: 'password' }, persona: null }
+      ? { uuid: 'owner', payload: { p: 'password' }, profile: { id: '' } }
       : null,
   contextFromCredentials: async () => ({
     uuid: 'owner',

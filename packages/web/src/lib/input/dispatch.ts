@@ -1,5 +1,7 @@
 import React from 'react';
 import { useLatest } from '@/hooks/use-latest';
+import { tvLayout } from '@/lib/device';
+import { usePageShown } from '@/lib/page-shown';
 import { action, actionsFor, type ActionId } from './actions';
 import {
   activate,
@@ -45,16 +47,18 @@ export function onAction(
   return () => void entries.delete(entry);
 }
 
+/** Off on a page kept hidden behind another. */
 export function useAction(
   id: ActionId,
   run: ActionHandler,
   enabled = true
 ): void {
   const latest = useLatest(run);
+  const on = enabled && usePageShown();
   React.useEffect(() => {
-    if (!enabled) return;
+    if (!on) return;
     return onAction(id, (input, repeat) => latest.current(input, repeat));
-  }, [id, enabled, latest]);
+  }, [id, on, latest]);
 }
 
 function runHandlers(
@@ -86,10 +90,10 @@ export const runAction = (id: ActionId, input = ''): boolean =>
 export const backIsFree = (): boolean =>
   !overlayOpen() && ![...entries].some((e) => e.id === 'back' && !e.fallback);
 
-let keys = false;
+let keys: boolean | null = null;
 
-/** Whether keys, a remote or a gamepad came last, rather than a pointer. */
-export const usingKeys = () => keys;
+/** Whether keys, a remote or a gamepad came last, rather than a pointer; before any input, whether the layout is for a remote. */
+export const usingKeys = () => keys ?? tvLayout();
 
 let inputs = 0;
 
@@ -107,7 +111,7 @@ const onPointer = () => {
 };
 
 const onFocus = (e: FocusEvent) => {
-  markPointerFocus(!keys);
+  markPointerFocus(!usingKeys());
   if (e.target instanceof Element) remember(e.target);
 };
 
@@ -221,7 +225,8 @@ function takesHold(e: KeyboardEvent, input: string): boolean {
 
 function onKeyUp(e: KeyboardEvent): void {
   down.delete(e.key);
-  if (holding?.key !== e.key) return;
+  // An autofill's keyup is a plain event with no key.
+  if (!holding || holding.key !== e.key) return;
   swallow(e);
   const { release } = holding;
   holding = null;
