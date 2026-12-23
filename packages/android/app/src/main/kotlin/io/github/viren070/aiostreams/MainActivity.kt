@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.app.NotificationManager
-import android.app.UiModeManager
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -48,6 +47,7 @@ import io.github.viren070.aiostreams.downloads.DownloadChannel
 import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.mpv.MpvEngine
 import io.github.viren070.aiostreams.natives.EngineHost
+import io.github.viren070.aiostreams.playback.Television
 import io.github.viren070.aiostreams.playback.Change
 import io.github.viren070.aiostreams.playback.PlayerChannel
 import io.github.viren070.aiostreams.playback.PlayerProtocol
@@ -640,8 +640,7 @@ class MainActivity : ComponentActivity() {
         EngineHost.send(message.toString())
 
     /** Kept by the app, as the page's storage goes with the address it loads from. */
-    private fun onTv() =
-        getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    private fun onTv() = Television.detect(this)
 
     private fun deviceId(): String {
         val saved = getSharedPreferences("device", MODE_PRIVATE)

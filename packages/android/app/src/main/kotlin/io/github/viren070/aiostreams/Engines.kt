@@ -1,10 +1,9 @@
 package io.github.viren070.aiostreams
 
 import android.app.ActivityManager
-import android.app.UiModeManager
 import android.content.Context
-import android.content.res.Configuration
 import io.github.viren070.aiostreams.natives.EngineHost
+import io.github.viren070.aiostreams.playback.Television
 import java.io.File
 
 /** The process's one engine host, which the page's streams and the downloads share. */
@@ -24,8 +23,7 @@ object Engines : EngineHost.Listener {
 
     private fun profile(context: Context) = when {
         context.getSystemService(ActivityManager::class.java).isLowRamDevice -> "lite"
-        context.getSystemService(UiModeManager::class.java).currentModeType ==
-            Configuration.UI_MODE_TYPE_TELEVISION -> "tv"
+        Television.detect(context) -> "tv"
         else -> "phone"
     }
 }
