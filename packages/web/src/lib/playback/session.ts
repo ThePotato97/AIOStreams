@@ -50,6 +50,11 @@ function subscribe(listener: () => void) {
 export const usePlayback = () =>
   React.useSyncExternalStore(subscribe, () => current);
 
+/** Only what `select` makes of the playback, so a change it doesn't see renders nothing; `select` answers a primitive. */
+export const usePlaybackWhere = <T>(
+  select: (playing: Playing | null) => T
+): T => React.useSyncExternalStore(subscribe, () => select(current));
+
 export const playbackNow = () => current;
 
 export const titleOf = (

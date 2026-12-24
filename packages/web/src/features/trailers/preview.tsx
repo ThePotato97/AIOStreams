@@ -11,8 +11,8 @@ import {
 } from '@/lib/jellyfin/user-config';
 import { currentHost } from '@/lib/hosts';
 import { settings, useSetting, type TrailerSpot } from '@/lib/settings';
-import { usePageShown } from '@/lib/page-shown';
-import { usePlayback } from '@/lib/playback/session';
+import { PageShown } from '@/lib/page-shown';
+import { usePlaybackWhere } from '@/lib/playback/session';
 import { useParty } from '@/lib/party/party';
 import { usePlayer } from '@/lib/playback/use-player';
 import { usePlayhead } from '@/lib/playback/playhead';
@@ -119,14 +119,16 @@ export function useTrailersAllowed(spot: TrailerSpot): boolean {
 /** Whether trailers may start by themselves in `spot` here and now. */
 export function useTrailersOn(spot: TrailerSpot): boolean {
   const allowed = useTrailersAllowed(spot);
-  const shown = usePageShown();
-  const playback = usePlayback();
+  // Read only where trailers are allowed: the page being shown again otherwise changes nothing.
+  const shown = allowed && React.use(PageShown);
+  // Where trailers aren't allowed, playback starting or stopping changes nothing, and renders nothing.
+  const free = usePlaybackWhere((playing) => !allowed || !playing);
   const party = useParty();
   const visible = React.useSyncExternalStore(
     visibility.subscribe,
     visibility.get
   );
-  return allowed && shown && visible && !playback && !party;
+  return allowed && shown && visible && free && !party;
 }
 
 let stopShown: (() => void) | null = null;

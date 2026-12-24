@@ -133,7 +133,7 @@ const StackPage = React.memo(function StackPage({
  * A page for each history entry, the open one shown and the ones Back returns
  * to kept hidden as they were left; `covered` while the player is open over them.
  */
-export function PageStack({
+export const PageStack = React.memo(function PageStack({
   className,
   covered,
 }: {
@@ -174,4 +174,4 @@ export function PageStack({
       className={className}
     />
   ));
-}
+});

@@ -30,7 +30,29 @@ import { Details } from './_components/details';
 import { Similar } from './_components/similar';
 import { ItemTrailerContext, useItemTrailer } from './_components/trailer';
 
-export function ItemPage({
+/** Its own component, as the address it watches changes on every return to the page, which the page needn't render for. */
+function ExternalReturn(): null {
+  useExternalReturn();
+  return null;
+}
+
+/** Its own component, as it follows the page being shown, which changes on every return from the player. */
+function ArtBackground({ itemId }: { itemId: string }): null {
+  useArtBackground(useItem(itemId, { page: true }).data);
+  return null;
+}
+
+export function ItemPage(props: React.ComponentProps<typeof ItemView>) {
+  return (
+    <>
+      <ExternalReturn />
+      <ArtBackground itemId={props.itemId} />
+      <ItemView {...props} />
+    </>
+  );
+}
+
+function ItemView({
   itemId,
   seasonId,
   episodeId,
@@ -49,9 +71,7 @@ export function ItemPage({
   const item = useItem(itemId, { page: true });
   const data = item.data;
   useShowAhead(itemId, data?.Type === 'Series', seasonId);
-  useArtBackground(data);
   const [season, setSeason] = React.useState<BaseItemDto>();
-  useExternalReturn();
   const trailer = useItemTrailer(
     data && !lacksDetails(data) ? data : undefined
   );
