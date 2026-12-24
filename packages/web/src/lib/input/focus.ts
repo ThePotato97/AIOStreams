@@ -434,7 +434,12 @@ function pick(
     const bar = barOf(way.el);
     if (bar === home) {
       if (way.inLine)
-        return (!sideways && rowBefore(scored, way, rect, dir, home)) || way.el;
+        return (
+          (!sideways &&
+            (restOfRow(scored, way, from, home) ||
+              rowBefore(scored, way, rect, dir, home))) ||
+          way.el
+        );
       if (sideways) beside ||= way.off <= rect.height;
       else if (!other) return inNearestRow(scored, way, home);
     } else if (inView(way.el)) {
@@ -476,6 +481,30 @@ function inNearestRow(
         ? group.contains(way.el)
         : way.rect.top < row.bottom && way.rect.bottom > row.top) && valid(way)
   )!.el;
+}
+
+/**
+ * From a row's header (its Activity button, say) down past the row's own cards
+ * to one side, those cards first, as the row's box doesn't lie wholly that way.
+ */
+function restOfRow(
+  ways: Candidate[],
+  to: Candidate,
+  from: HTMLElement,
+  home: Element | null
+): HTMLElement | null {
+  const group = from.closest(GROUP);
+  if (!group || group.contains(to.el)) return null;
+  return (
+    ways.find(
+      (way) =>
+        way.gap >= 0 &&
+        way.gap < to.gap &&
+        group.contains(way.el) &&
+        barOf(way.el) === home &&
+        canFocus(way.el, way.rect)
+    )?.el ?? null
+  );
 }
 
 /**
@@ -580,9 +609,13 @@ function entry(to: HTMLElement, from: HTMLElement): HTMLElement {
   if (!group || group.contains(from)) return to;
   // From another group, as from one row to the next, the one beside it.
   if (from.closest(GROUP) && !to.closest('[data-nav-resume]')) return to;
-  const last = lastIn.get(group);
-  if (last && group.contains(last) && canFocus(last)) return last;
   const row = rectOf(to);
+  const last = lastIn.get(group);
+  // Only the item left in the cards' own line, not a button in the row's header beside its title.
+  if (last && group.contains(last) && canFocus(last)) {
+    const r = rectOf(last);
+    if (r.bottom > row.top && r.top < row.bottom) return last;
+  }
   const edge = group.getBoundingClientRect();
   for (const el of group.querySelectorAll<HTMLElement>(FOCUSABLE)) {
     if (ruledOut(el) || el.closest('[data-nav-out]')) continue;

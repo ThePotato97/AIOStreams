@@ -155,16 +155,19 @@ export function HomePage() {
         items={continueItems}
         loading={continueLoading}
         nextUp={nextUpIds}
+        // A shortcut to the history for touch and pointer layouts; a TV's rail has it, and a remote trips on it here.
         action={
-          <Button
-            size="sm"
-            intent="gray-subtle"
-            className="rounded-full"
-            leftIcon={<BiHistory />}
-            onClick={() => navigate(to.history)}
-          >
-            <Trans>Activity</Trans>
-          </Button>
+          !tvLayout() && (
+            <Button
+              size="sm"
+              intent="gray-subtle"
+              className="rounded-full"
+              leftIcon={<BiHistory />}
+              onClick={() => navigate(to.history)}
+            >
+              <Trans>Activity</Trans>
+            </Button>
+          )
         }
       />
       {!mergeNextUp && (
