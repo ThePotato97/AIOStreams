@@ -19,9 +19,30 @@ import {
   type Wash,
 } from './wash';
 
+/** A wash the app renderer made and keeps, drawn on its GPU. */
+interface RendererWash {
+  readonly tint: string;
+  readonly panel: string;
+  close(): void;
+}
+
+/** The app renderer's `aiostreams-wash` canvas context, which makes `wash.ts`'s wash itself. */
+interface RendererWashContext {
+  make(bitmap: ImageBitmap): RendererWash | null;
+  show(wash: RendererWash): void;
+}
+
+const rendererWash = (canvas: HTMLCanvasElement) =>
+  canvas.getContext('aiostreams-wash' as never) as RendererWashContext | null;
+
+/** Browsers have no such context, and give null. */
+const madeByRenderer =
+  typeof document !== 'undefined' &&
+  !!rendererWash(document.createElement('canvas'));
+
 export interface WashFrame {
   src: string;
-  image: ImageBitmap | HTMLCanvasElement;
+  image: ImageBitmap | HTMLCanvasElement | RendererWash;
   /** Where the art meets the page: its bottom edge's colour. */
   tint: string;
   panel: string;
@@ -44,6 +65,34 @@ function paintPanels(panel: string | null) {
   panelStyle.textContent = vars
     ? `html[data-art-wash]:not(.playing) :is(${PANELS}) { ${vars} }`
     : '';
+}
+
+const closeImage = (image: WashFrame['image']) => {
+  if (!(image instanceof HTMLCanvasElement)) image.close();
+};
+
+/** Shows `frame` on `canvas`, which shows washes alone. */
+export function paintWash(canvas: HTMLCanvasElement, frame: WashFrame) {
+  const { image } = frame;
+  if (image instanceof ImageBitmap || image instanceof HTMLCanvasElement) {
+    // Opaque, so whatever lies beneath isn't drawn.
+    canvas
+      .getContext('2d', { alpha: false })
+      ?.drawImage(image, 0, 0, WASH_W, WASH_H);
+  } else rendererWash(canvas)?.show(image);
+}
+
+/** Made in the app renderer, whose GPU draws it out. */
+async function washInRenderer(src: string): Promise<WashFrame | null> {
+  const res = await fetch(src, {
+    headers: { Accept: imageAccept() },
+    priority: 'low',
+  });
+  if (!res.ok) return null;
+  const bitmap = await createImageBitmap(await res.blob());
+  const wash = rendererWash(document.createElement('canvas'))?.make(bitmap);
+  bitmap.close();
+  return wash ? { src, image: wash, tint: wash.tint, panel: wash.panel } : null;
 }
 
 /** Made on the page where no worker can draw. */
@@ -101,7 +150,7 @@ function retire(was: WashFrame) {
   recent.push(was);
   while (recent.length > RECENT) {
     const old = recent.shift()!;
-    if (old.image instanceof ImageBitmap) old.image.close();
+    closeImage(old.image);
   }
 }
 
@@ -109,7 +158,8 @@ async function frameOf(src: string): Promise<WashFrame | null> {
   const kept = recent.findIndex((f) => f.src === src);
   if (kept !== -1) return recent.splice(kept, 1)[0];
   const made = await washArtwork(src);
-  if (made === undefined) return washHere(src).catch(() => null);
+  if (made === undefined)
+    return (madeByRenderer ? washInRenderer : washHere)(src).catch(() => null);
   return (
     made && { src, image: made.bitmap, tint: made.tint, panel: made.panel }
   );
@@ -178,9 +228,7 @@ export function washCopy(): HTMLElement | null {
   canvas.width = WASH_W;
   canvas.height = WASH_H;
   canvas.style.cssText = 'width: 100%; height: 100%; object-fit: cover';
-  canvas
-    .getContext('2d', { alpha: false })
-    ?.drawImage(frame.image, 0, 0, WASH_W, WASH_H);
+  paintWash(canvas, frame);
   layer.append(canvas);
   return layer;
 }
@@ -256,8 +304,7 @@ export function releaseArtSelection() {
 }
 
 export function clearArtBackground() {
-  for (const f of [frame, ...recent.splice(0)])
-    if (f?.image instanceof ImageBitmap) f.image.close();
+  for (const f of [frame, ...recent.splice(0)]) if (f) closeImage(f.image);
   frame = null;
   markRoot();
   paintPanels(null);

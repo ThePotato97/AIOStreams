@@ -1,6 +1,11 @@
 import React from 'react';
 import { cn } from '@aiostreams/ui/core/styling';
-import { currentWash, subscribeWash, takeCut } from '@/lib/artwork/background';
+import {
+  currentWash,
+  paintWash,
+  subscribeWash,
+  takeCut,
+} from '@/lib/artwork/background';
 import { WASH_H, WASH_W } from '@/lib/artwork/wash';
 
 const FADE_MS = 600;
@@ -25,10 +30,7 @@ export function ArtWash({ className }: { className?: string }) {
     }
     const old = front.current;
     const next = old === layers[0] ? layers[1] : layers[0];
-    // Opaque, so whatever lies beneath isn't drawn.
-    next
-      .getContext('2d', { alpha: false })
-      ?.drawImage(frame.image, 0, 0, WASH_W, WASH_H);
+    paintWash(next, frame);
     next.style.zIndex = '1';
     next.style.visibility = 'visible';
     front.current = next;
