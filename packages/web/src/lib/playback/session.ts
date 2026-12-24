@@ -3,6 +3,7 @@ import { tvLayout } from '@/lib/device';
 import { currentHost } from '@/lib/hosts';
 import { goBack, goBackInApp, navigate, to } from '@/lib/paths';
 import { settings } from '@/lib/settings';
+import { haltPlayers } from './halt';
 import { chosenPlayer } from './player-choice';
 
 /** The title the player plays, which plays on in the mini player while pages open over it. */
@@ -123,6 +124,7 @@ export function minimisePlayback(fallback: string): void {
 export function stopPlayback(fallback: string): void {
   // Stopped before the page Back returns to is drawn, which takes seconds on a
   // slow TV, and the video played on until it was.
+  haltPlayers();
   set(null);
   goBack(fallback);
 }

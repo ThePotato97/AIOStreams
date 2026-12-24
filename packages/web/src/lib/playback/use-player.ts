@@ -1,5 +1,6 @@
 import { t } from '@lingui/core/macro';
 import React from 'react';
+import { onHalt } from './halt';
 import type { JellyfinClient } from '@/lib/jellyfin/client';
 import { clock } from '@/lib/format';
 import { settings, useSetting } from '@/lib/settings';
@@ -129,6 +130,7 @@ export function usePlayer(
   };
   const [engine, setEngine] = React.useState(() => make(0));
   const active = React.useRef(engine);
+  React.useEffect(() => onHalt(() => active.current.setPaused(true)), []);
   const engineAt = React.useRef(0);
   const inPip = React.useRef(false);
   const use = (at: number) => {
