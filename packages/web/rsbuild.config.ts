@@ -10,6 +10,7 @@ import {
   type RsbuildConfig,
   type RsbuildPlugin,
 } from '@rsbuild/core';
+import { pluginBabel } from '@rsbuild/plugin-babel';
 import { pluginReact } from '@rsbuild/plugin-react';
 import { pluginBridge } from './bridge-plugin';
 import { LICENSES_FILE, pluginLicenses } from './licenses-plugin';
@@ -192,6 +193,15 @@ export default defineConfig(async ({ envMode }) => {
     __APP_VERSION__: JSON.stringify(process.env.APP_VERSION || null),
   };
   const pageIcons = process.env.PAGE_ICONS === 'true';
+  // React's compiler memoises components and hooks at build time, so a render reaches only what changed.
+  // Our own code only: dependencies ship compiled already.
+  const reactCompiler = pluginBabel({
+    include: /[\\/]src[\\/].*\.[jt]sx?$/,
+    exclude: /[\\/]node_modules[\\/]/,
+    babelLoaderOptions(_, { addPlugins }) {
+      addPlugins([['babel-plugin-react-compiler', { target: '19' }]]);
+    },
+  });
   const source = {
     entry: { index: './src/main.tsx' },
     define,
@@ -228,6 +238,7 @@ export default defineConfig(async ({ envMode }) => {
     return {
       plugins: [
         pluginReact(),
+        reactCompiler,
         pluginLicenses(hasEngine ? [engine.root] : []),
         pluginLeaveOut(),
         pluginBridge(),
@@ -252,7 +263,7 @@ export default defineConfig(async ({ envMode }) => {
     };
   }
   return {
-    plugins: [pluginReact(), pluginLicenses([engine.root])],
+    plugins: [pluginReact(), reactCompiler, pluginLicenses([engine.root])],
     source,
     tools,
     html: {
