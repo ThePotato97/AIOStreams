@@ -128,8 +128,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) splashScreen.setOnExitAnimationListener { it.remove() }
         if (renderer.chosen && renderer.keepsFailing { Crashes.crashed(this, it) }) stopUsingRenderer()
+        // Without a WebView that can show the page, our own renderer shows it, where it has worked.
+        if (!renderer.chosen && !webViewUsable(this) && !renderer.stepIn()) {
+            return setContentView(outdatedWebView(this))
+        }
         val own = renderer.chosen
-        if (!own && !webViewUsable(this)) return setContentView(outdatedWebView(this))
         // The page is dark whatever the system's theme, so the bars keep light icons.
         val dark = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { true }
         enableEdgeToEdge(dark, dark)

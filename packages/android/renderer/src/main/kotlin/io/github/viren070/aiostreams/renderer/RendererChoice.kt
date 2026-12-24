@@ -37,7 +37,21 @@ class RendererChoice(private val context: Context, private val byDefault: Boolea
         }
     }
 
-    fun giveUp() = save(false, RendererView.savedStorage(context))
+    fun giveUp() {
+        save(false, RendererView.savedStorage(context))
+        saved.edit(commit = true) { putBoolean(GAVE_UP, true) }
+    }
+
+    /**
+     * Takes over when the WebView can't show the page (missing, or too old, as a system's own one is
+     * again after each reboot where an update doesn't stick). False once the renderer has failed
+     * here, so a device it can't run on isn't sent round and round.
+     */
+    fun stepIn(): Boolean {
+        if (saved.getBoolean(GAVE_UP, false)) return false
+        save(true, null)
+        return true
+    }
 
     fun takeStorage(): String? {
         if (!handedOver.exists()) return null
@@ -81,6 +95,7 @@ class RendererChoice(private val context: Context, private val byDefault: Boolea
         const val CHOSEN = "chosen"
         const val STARTED = "started"
         const val FAILURES = "failures"
+        const val GAVE_UP = "gave-up"
         const val MOST_FAILURES = 2
         const val SETTLED_MS = 60_000L
     }
