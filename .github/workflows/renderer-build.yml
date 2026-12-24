@@ -43,6 +43,8 @@ jobs:
       - id: source
         run: |
           commit=$(git rev-parse HEAD)
+          # A fork may carry none of upstream's version tags.
+          git fetch -q --tags https://github.com/AIOStreams/renderer
           base=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "version=${base#v}+${commit::7}" >> "$GITHUB_OUTPUT"
