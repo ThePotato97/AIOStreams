@@ -37,7 +37,7 @@ private fun videoDecoders(): List<String> = runCatching {
             info.supportedTypes.mapNotNull { type ->
                 val short = types[type.lowercase()] ?: return@mapNotNull null
                 val caps = info.getCapabilitiesForType(type)
-                val video = caps.videoCapabilities
+                val video = caps.videoCapabilities ?: return@mapNotNull null
                 val tenBit = caps.profileLevels.any {
                     it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 && short == "hevc" ||
                         it.profile == MediaCodecInfo.CodecProfileLevel.VP9Profile2 && short == "vp9"
