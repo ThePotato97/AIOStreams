@@ -1,6 +1,8 @@
 package io.github.viren070.aiostreams
 
 import android.content.Context
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.os.Process
 import io.github.viren070.aiostreams.logs.AppLog
 import io.github.viren070.aiostreams.playback.Engine
@@ -17,6 +19,7 @@ fun diagnostics(context: Context, engine: Engine, web: String?, server: String?)
     )
     appendLine("stats=${runCatching { engine.stats() }.getOrNull()}")
     appendLine(Crashes.webViewLine(context))
+    videoDecoders().forEach(::appendLine)
     appendLine()
     appendLine("App log:")
     AppLog.lines(Crashes.LOG_LINES).forEach(::appendLine)
@@ -24,3 +27,24 @@ fun diagnostics(context: Context, engine: Engine, web: String?, server: String?)
     appendLine("System log:")
     SystemLog.lines(Process.myPid()).forEach(::appendLine)
 }
+
+/** Each hardware video decoder and the largest picture and 10-bit profiles it takes, as a 4K file needs. */
+private fun videoDecoders(): List<String> = runCatching {
+    val types = mapOf("video/avc" to "h264", "video/hevc" to "hevc", "video/x-vnd.on2.vp9" to "vp9", "video/av01" to "av1")
+    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        .filter { !it.isEncoder && !it.name.startsWith("OMX.google.") && !it.name.startsWith("c2.android.") }
+        .flatMap { info ->
+            info.supportedTypes.mapNotNull { type ->
+                val short = types[type.lowercase()] ?: return@mapNotNull null
+                val caps = info.getCapabilitiesForType(type)
+                val video = caps.videoCapabilities
+                val tenBit = caps.profileLevels.any {
+                    it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 && short == "hevc" ||
+                        it.profile == MediaCodecInfo.CodecProfileLevel.VP9Profile2 && short == "vp9"
+                }
+                val uhd = runCatching { video.isSizeSupported(3840, 2160) }.getOrDefault(false)
+                "decoder $short ${info.name}: up to ${video.supportedWidths.upper}x${video.supportedHeights.upper}" +
+                    ", 4K ${if (uhd) "yes" else "no"}${if (short == "hevc" || short == "vp9") ", 10-bit ${if (tenBit) "yes" else "no"}" else ""}"
+            }
+        }
+}.getOrDefault(emptyList())

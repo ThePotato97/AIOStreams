@@ -284,6 +284,7 @@ class MainActivity : ComponentActivity() {
                 put("player", playback.engine.description)
                 put("ac3Encoder", AudioEncoder.has("ac3"))
                 put("renderer", renderer.chosen)
+                put("lowMemory", lowMemory())
             })
             "renderer" -> chooseRenderer(message["own"]?.jsonPrimitive?.booleanOrNull == true)
             "fullscreen" -> setFullscreen(message["value"]?.jsonPrimitive?.booleanOrNull ?: !screen.fullscreen)
@@ -767,8 +768,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val LOW_MEMORY_BYTES = 1536L * 1024 * 1024
         const val TV_STUBS = "com.android.tv.frameworkpackagestubs"
         const val MAX_PAGE_TEXT = 4000
         const val MAX_FONT_BYTES = 20 shl 20
     }
+
+    /** A device where a trailer playing behind the page runs the graphics out of memory (a 1 GB projector did). */
+    private fun lowMemory(): Boolean {
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        val info = android.app.ActivityManager.MemoryInfo().also(am::getMemoryInfo)
+        return am.isLowRamDevice || info.totalMem < LOW_MEMORY_BYTES
+    }
+
 }

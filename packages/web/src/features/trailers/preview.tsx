@@ -32,6 +32,7 @@ import { fadeMask, useVideoHole, type Box } from '@/lib/playback/video-hole';
 import { useWashShown } from '@/lib/artwork/background';
 import { PlayerControls } from '@/features/player/controls';
 import { OBJECT_FIT, usePlayerPage } from '@/app/player/page';
+import { useLowMemory } from '@/lib/hosts/shell';
 
 const boxOf = (el: HTMLElement): Box => {
   const r = el.getBoundingClientRect();
@@ -111,7 +112,8 @@ function probe(): Probe {
 export function useTrailersAllowed(spot: TrailerSpot): boolean {
   const [on] = useSetting(settings.interface.trailer[spot]);
   const still = useReducedMotion();
-  return on && !still && !saveData() && probe().framed;
+  const low = useLowMemory();
+  return on && !still && !low && !saveData() && probe().framed;
 }
 
 /** Whether trailers may start by themselves in `spot` here and now. */

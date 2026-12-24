@@ -143,6 +143,8 @@ export type ShellMessage =
       ac3Encoder?: boolean;
       /** Whether the graphics card can upscale video itself. */
       superResolution?: boolean;
+      /** Too little memory for trailers playing behind the page. */
+      lowMemory?: boolean;
     }
   | {
       type: 'video-output';

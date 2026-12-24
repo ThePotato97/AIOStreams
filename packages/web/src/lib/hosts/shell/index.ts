@@ -99,6 +99,25 @@ export function useShellInfo(): ShellInfo | null {
   return info;
 }
 
+let lowMemory: Promise<boolean> | null = null;
+
+/** Whether the app says the device is too small for extras like trailers; asked once. */
+export function useLowMemory(): boolean {
+  const [low, setLow] = React.useState(false);
+  React.useEffect(() => {
+    if (!appBridge()) return;
+    let live = true;
+    lowMemory ??= ask({ type: 'app-info' }, 'app-info')
+      .then((m) => !!m.lowMemory)
+      .catch(() => false);
+    void lowMemory.then((v) => live && setLow(v));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return low;
+}
+
 /** The `aiostreams://` links the app is opened with, including the one that started it. */
 export function useShellLinks(onLink: (url: string) => void): void {
   const latest = useLatest(onLink);
