@@ -1901,6 +1901,10 @@ msgstr "Downloading the start…"
 msgid "Downloading version {version}…"
 msgstr "Downloading version {version}…"
 
+#: src/lib/hosts/shell/updates.ts
+msgid "Downloading version {version}… {progress}%"
+msgstr "Downloading version {version}… {progress}%"
+
 #: src/features/downloads/download-button.tsx
 msgid "Downloading, {percent}%"
 msgstr "Downloading, {percent}%"
@@ -6654,6 +6658,10 @@ msgid "Update {name} to version {version}?"
 msgstr "Update {name} to version {version}?"
 
 #: src/components/shell/update-prompt.tsx
+msgid "Update available"
+msgstr "Update available"
+
+#: src/components/shell/update-prompt.tsx
 msgid "Update ready"
 msgstr "Update ready"
 
@@ -6749,6 +6757,10 @@ msgstr "Version"
 #: src/lib/hosts/shell/updates.ts
 msgid "Version {version} installs on the next start."
 msgstr "Version {version} installs on the next start."
+
+#: src/lib/hosts/shell/updates.ts
+msgid "Version {version} is available."
+msgstr "Version {version} is available."
 
 #: src/lib/hosts/shell/updates.ts
 msgid "Version {version} is ready to install."

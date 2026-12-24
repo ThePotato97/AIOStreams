@@ -72,6 +72,18 @@ msgstr ""
 msgid "{count, plural, one {Trailer} other {Trailers}}"
 msgstr ""
 
+#: src/lib/playback/controller.ts
+msgid "{count} channels"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "{count} switched off, rendered again from here"
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+msgid "{days, plural, one {# day} other {# days}}"
+msgstr ""
+
 #: src/lib/streams/index.ts
 msgid "{down} ({downloaded} in all)"
 msgstr ""
@@ -299,6 +311,10 @@ msgstr ""
 msgid "{shown}×"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "{sounding} of {total} with signal"
+msgstr ""
+
 #: src/app/settings/_components/css-items.tsx
 msgid "{source} · the file changed"
 msgstr ""
@@ -418,11 +434,11 @@ msgstr ""
 msgid "24-hour ({twentyFour})"
 msgstr ""
 
-#: src/app/settings/audio.tsx
+#: src/lib/playback/sound.ts
 msgid "5.1 surround"
 msgstr ""
 
-#: src/app/settings/audio.tsx
+#: src/lib/playback/sound.ts
 msgid "7.1 surround"
 msgstr ""
 
@@ -674,11 +690,16 @@ msgid "All fields"
 msgstr ""
 
 #: src/app/settings/_components/gesture-settings.tsx
+#: src/features/player/scene-overlay.tsx
 msgid "All on"
 msgstr ""
 
 #: src/features/playlists/playlists.tsx
 msgid "All playlists"
+msgstr ""
+
+#: src/lib/guest/host.tsx
+msgid "Allow guests and copy link"
 msgstr ""
 
 #: src/lib/downloads/index.ts
@@ -782,6 +803,10 @@ msgstr ""
 msgid "Approve"
 msgstr ""
 
+#: src/app/settings/simkl.tsx
+msgid "Approve AIOStreams on Simkl. This closes by itself once you have."
+msgstr ""
+
 #: src/app/sign-in/page.tsx
 msgid "Approved. Signing in…"
 msgstr ""
@@ -828,6 +853,7 @@ msgstr ""
 
 #: src/app/settings/page.tsx
 #: src/features/player/options.tsx
+#: src/features/player/settings-dialog.tsx
 #: src/features/remote/remote-sheet.tsx
 msgid "Audio"
 msgstr ""
@@ -838,6 +864,10 @@ msgstr ""
 
 #: src/app/settings/audio.tsx
 msgid "Audio languages"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Audio objects"
 msgstr ""
 
 #: src/app/settings/audio.tsx
@@ -852,10 +882,10 @@ msgstr ""
 msgid "Auto-play the first version"
 msgstr ""
 
-#: src/app/settings/audio.tsx
 #: src/app/settings/browsing.tsx
 #: src/app/settings/interface.tsx
 #: src/app/settings/player.tsx
+#: src/lib/playback/sound.ts
 msgid "Automatic"
 msgstr ""
 
@@ -883,8 +913,16 @@ msgstr ""
 msgid "Back button"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Back centre"
+msgstr ""
+
 #: src/app/settings/player.tsx
 msgid "Back in the player"
+msgstr ""
+
+#: src/app/guest/page.tsx
+msgid "Back to the party"
 msgstr ""
 
 #: src/app/settings/_components/version-settings.tsx
@@ -911,6 +949,10 @@ msgstr ""
 
 #: src/app/settings/interface.tsx
 msgid "Bar"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Bed {bed}"
 msgstr ""
 
 #: src/app/settings/playback.tsx
@@ -1024,6 +1066,10 @@ msgstr ""
 msgid "Built-in player"
 msgstr ""
 
+#: src/lib/playback/sound.ts
+msgid "Built-in speakers (Dolby Atmos)"
+msgstr ""
+
 #: src/app/settings/theme.tsx
 msgid "Buttons, progress bars and highlights."
 msgstr ""
@@ -1123,6 +1169,10 @@ msgstr ""
 msgid "Channel"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Channel {code}"
+msgstr ""
+
 #: src/lib/input/keys.ts
 msgid "Channel down"
 msgstr ""
@@ -1161,6 +1211,10 @@ msgstr ""
 
 #: src/app/settings/apps.tsx
 msgid "Check now"
+msgstr ""
+
+#: src/features/versions/version-list.tsx
+msgid "Checking it plays…"
 msgstr ""
 
 #: src/app/settings/apps.tsx
@@ -1343,6 +1397,7 @@ msgstr ""
 
 #: src/app/settings/apps.tsx
 #: src/components/shell/crash-report.tsx
+#: src/features/share/share-links-card.tsx
 msgid "Copy"
 msgstr ""
 
@@ -1354,9 +1409,17 @@ msgstr ""
 msgid "Copy code"
 msgstr ""
 
+#: src/lib/guest/host.tsx
+msgid "Copy guest link"
+msgstr ""
+
 #: src/app/player/page.tsx
 #: src/features/party/in-party.tsx
 msgid "Copy link"
+msgstr ""
+
+#: src/features/versions/version-list.tsx
+msgid "Copy share link"
 msgstr ""
 
 #: src/features/versions/version-list.tsx
@@ -1393,7 +1456,6 @@ msgid "Could not copy the invite link"
 msgstr ""
 
 #: src/app/player/page.tsx
-#: src/features/versions/version-list.tsx
 msgid "Could not copy the link"
 msgstr ""
 
@@ -1505,6 +1567,10 @@ msgstr ""
 
 #: src/lib/party/party.ts
 msgid "Couldn't reach {relay}."
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Couldn't reach Simkl. Try again in a moment."
 msgstr ""
 
 #: src/app/settings/_components/css-items.tsx
@@ -1629,6 +1695,7 @@ msgstr ""
 #: src/app/settings/subtitles.tsx
 #: src/app/settings/theme.tsx
 #: src/lib/i18n.ts
+#: src/lib/playback/controller.ts
 msgid "Default"
 msgstr ""
 
@@ -1778,6 +1845,7 @@ msgstr ""
 #: src/components/send-report.tsx
 #: src/features/player/subtitle-sync.tsx
 #: src/features/playlists/playlists.tsx
+#: src/lib/playback/check.ts
 msgid "Done"
 msgstr ""
 
@@ -1833,6 +1901,10 @@ msgstr ""
 msgid "Downloading version {version}…"
 msgstr ""
 
+#: src/lib/hosts/shell/updates.ts
+msgid "Downloading version {version}… {progress}%"
+msgstr ""
+
 #: src/features/downloads/download-button.tsx
 msgid "Downloading, {percent}%"
 msgstr ""
@@ -1876,6 +1948,10 @@ msgstr ""
 
 #: src/features/player/controls.tsx
 msgid "Drop to add subtitles"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Dynamic {n}"
 msgstr ""
 
 #. An episode number, as in E04
@@ -2010,6 +2086,10 @@ msgstr ""
 msgid "ExoPlayer, which uses less battery, and mpv for a video this device has no decoder for."
 msgstr ""
 
+#: src/features/share/share-links-card.tsx
+msgid "Expires {when}"
+msgstr ""
+
 #: src/app/history/page.tsx
 msgid "Export"
 msgstr ""
@@ -2025,6 +2105,10 @@ msgstr ""
 #: src/app/downloads/page.tsx
 #: src/lib/streams/index.ts
 msgid "Failed"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Far"
 msgstr ""
 
 #: src/features/remote/remote-sheet.tsx
@@ -2182,6 +2266,18 @@ msgstr ""
 msgid "From the start"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "front"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Front left of centre"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Front right of centre"
+msgstr ""
+
 #: src/app/settings/theme.tsx
 msgid "Frosted glass"
 msgstr ""
@@ -2194,6 +2290,10 @@ msgstr ""
 #: src/features/player/options.tsx
 #: src/lib/input/actions.ts
 msgid "Full screen"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Gain dB"
 msgstr ""
 
 #: src/lib/input/actions.ts
@@ -2261,6 +2361,15 @@ msgstr ""
 msgid "Groups"
 msgstr ""
 
+#: src/app/guest/link-page.tsx
+#: src/app/guest/page.tsx
+msgid "Guest"
+msgstr ""
+
+#: src/lib/guest/host.tsx
+msgid "Guest link copied"
+msgstr ""
+
 #: src/app/live-tv/_components/guide.tsx
 #: src/app/live-tv/page.tsx
 msgid "Guide"
@@ -2284,6 +2393,18 @@ msgstr ""
 
 #: src/app/settings/player.tsx
 msgid "HDR output"
+msgstr ""
+
+#: src/app/settings/player.tsx
+msgid "HDR peak brightness (nits)"
+msgstr ""
+
+#: src/app/settings/audio.tsx
+msgid "Headphones"
+msgstr ""
+
+#: src/lib/playback/sound.ts
+msgid "Headphones (Dolby Atmos)"
 msgstr ""
 
 #: src/features/player/subtitle-sync.tsx
@@ -2474,6 +2595,18 @@ msgstr ""
 msgid "In this collection"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "inactive"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Input"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Input {input}"
+msgstr ""
+
 #: src/lib/hosts/shell/updates.ts
 msgid "Install"
 msgstr ""
@@ -2506,6 +2639,10 @@ msgstr ""
 msgid "Invite link copied"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "ISF {n}"
+msgstr ""
+
 #: src/app/settings/_components/licenses.tsx
 msgid "It came with no licence text."
 msgstr ""
@@ -2526,6 +2663,10 @@ msgstr ""
 msgid "Its Metal and AVFoundation video outputs."
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Its slot in Windows' renderer with only this player using spatial audio"
+msgstr ""
+
 #: src/app/settings/about.tsx
 msgid "Jellyfin API"
 msgstr ""
@@ -2539,12 +2680,24 @@ msgstr ""
 msgid "Join a party"
 msgstr ""
 
+#: src/app/guest/page.tsx
+msgid "Join party"
+msgstr ""
+
+#: src/app/guest/page.tsx
+msgid "Join the playback"
+msgstr ""
+
 #: src/features/party/not-in-party.tsx
 msgid "Joining leaves the party you're in."
 msgstr ""
 
 #: src/features/party/in-party.tsx
 msgid "Joining the party…"
+msgstr ""
+
+#: src/app/guest/page.tsx
+msgid "Joining…"
 msgstr ""
 
 #: src/lib/input/actions.ts
@@ -2675,6 +2828,10 @@ msgstr ""
 msgid "Less dialogue boost"
 msgstr ""
 
+#: src/lib/guest/host.tsx
+msgid "Let guests watch your stream in a browser without signing in."
+msgstr ""
+
 #: src/features/party/in-party.tsx
 msgid "Let new people join"
 msgstr ""
@@ -2691,6 +2848,18 @@ msgstr ""
 msgid "Lets the TV's decoder keep picture and sound in step itself, which plays 4K and HDR more smoothly on some TVs. Turn it off if video stutters or stays black."
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Level dB"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "LFE"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "LFE2"
+msgstr ""
+
 #: src/lib/hosts/tv-app.ts
 msgid "LG TV app"
 msgstr ""
@@ -2703,8 +2872,28 @@ msgstr ""
 msgid "Link a pack someone shares, in this app's format or the one Fusion and Nuvio use. It stays up to date with its author's changes."
 msgstr ""
 
+#: src/app/settings/simkl.tsx
+msgid "Link again"
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Link it again to carry on scrobbling."
+msgstr ""
+
 #: src/app/settings/_components/version-settings.tsx
 msgid "Link quick filters someone shares. They stay up to date with their author's changes."
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Link Simkl"
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Linked"
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Linked as {username}"
 msgstr ""
 
 #: src/app/settings/theme.tsx
@@ -2751,6 +2940,7 @@ msgstr ""
 
 #: src/app/settings/_components/pack-list.tsx
 #: src/app/settings/streaming.tsx
+#: src/features/share/share-links-card.tsx
 msgid "Loading…"
 msgstr ""
 
@@ -2785,6 +2975,10 @@ msgstr ""
 
 #: src/app/settings/player.tsx
 msgid "macOS draws the video, using less power, and shows Dolby Vision itself. Shaders and mpv's picture options do not apply."
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+msgid "Made with Copy share link in a title's versions list. Whoever has one plays that video on their own, without an account, until it expires or you revoke it."
 msgstr ""
 
 #: src/lib/i18n.ts
@@ -2866,6 +3060,10 @@ msgstr ""
 msgid "Messages"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Mid"
+msgstr ""
+
 #: src/app/settings/theme.tsx
 msgid "Midnight"
 msgstr ""
@@ -2884,6 +3082,14 @@ msgstr ""
 
 #: src/lib/streams/index.ts
 msgid "Missing data"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Mode"
+msgstr ""
+
+#: src/lib/playback/controller.ts
+msgid "Mono"
 msgstr ""
 
 #: src/app/settings/subtitles.tsx
@@ -2994,6 +3200,10 @@ msgstr ""
 msgid "Navigation"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Near"
+msgstr ""
+
 #: src/app/sign-in/page.tsx
 msgid "Needed to switch to this profile."
 msgstr ""
@@ -3007,11 +3217,20 @@ msgid "Network"
 msgstr ""
 
 #: src/app/settings/playback.tsx
+#: src/features/share/share-links-card.tsx
 msgid "Never"
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+msgid "Never expires"
 msgstr ""
 
 #: src/app/sign-in/page.tsx
 msgid "New code"
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+msgid "New links expire after"
 msgstr ""
 
 #: src/features/playlists/playlists.tsx
@@ -3051,6 +3270,10 @@ msgstr ""
 
 #: src/app/calendar/page.tsx
 msgid "Next month"
+msgstr ""
+
+#: src/features/player/options.tsx
+msgid "Next output"
 msgstr ""
 
 #: src/lib/input/actions.ts
@@ -3169,6 +3392,14 @@ msgstr ""
 msgid "No setting matches."
 msgstr ""
 
+#: src/features/player/settings-dialog.tsx
+msgid "No settings match."
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+msgid "No share links yet."
+msgstr ""
+
 #: src/lib/subtitles/files.ts
 msgid "No subtitles were found in that file"
 msgstr ""
@@ -3231,6 +3462,10 @@ msgstr ""
 
 #: src/app/settings/player.tsx
 msgid "Not found on this computer. Choose where {name} is installed."
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Not linked"
 msgstr ""
 
 #: src/app/settings/_components/css-items.tsx
@@ -3356,6 +3591,7 @@ msgstr ""
 #: src/app/settings/streaming.tsx
 #: src/app/settings/subtitles.tsx
 #: src/features/player/options.tsx
+#: src/features/player/scene-overlay.tsx
 #: src/features/remote/remote-sheet.tsx
 #: src/lib/playback/sound.ts
 msgid "Off"
@@ -3383,6 +3619,7 @@ msgid "Older ones wait for the server instead. Without a connection, everything 
 msgstr ""
 
 #: src/app/settings/interface.tsx
+#: src/features/player/scene-overlay.tsx
 msgid "On"
 msgstr ""
 
@@ -3438,6 +3675,10 @@ msgstr ""
 msgid "One network only"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "only"
+msgstr ""
+
 #: src/lib/subtitles/font-file.ts
 msgid "Only .ttf and .otf fonts can be added"
 msgstr ""
@@ -3472,6 +3713,10 @@ msgstr ""
 
 #: src/app/settings/audio.tsx
 msgid "Only the ones your TV or receiver decodes; this app decodes the rest. DTS-HD needs DTS too."
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Only this"
 msgstr ""
 
 #: src/lib/i18n.ts
@@ -3517,8 +3762,24 @@ msgstr ""
 msgid "Open settings"
 msgstr ""
 
+#: src/app/settings/simkl.tsx
+msgid "Open Simkl"
+msgstr ""
+
 #: src/app/downloads/page.tsx
 msgid "Open the app's downloads"
+msgstr ""
+
+#: src/app/guest/link-page.tsx
+msgid "Opening the link…"
+msgstr ""
+
+#: src/app/guest/link-page.tsx
+msgid "Opening the video…"
+msgstr ""
+
+#: src/app/guest/page.tsx
+msgid "Opening what the host is playing…"
 msgstr ""
 
 #: src/lib/input/actions.ts
@@ -3571,6 +3832,10 @@ msgstr ""
 
 #: src/app/settings/_components/reaction-setting.tsx
 msgid "Or type one"
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Or, on another device, go to {verificationUri} and enter"
 msgstr ""
 
 #: src/lib/playback/quality.ts
@@ -3660,6 +3925,10 @@ msgstr ""
 
 #: src/app/settings/cache.tsx
 msgid "Pages load from the server again until they are saved anew."
+msgstr ""
+
+#: src/features/player/settings-dialog.tsx
+msgid "Party & sharing"
 msgstr ""
 
 #: src/app/settings/audio.tsx
@@ -3772,6 +4041,10 @@ msgstr ""
 msgid "Pick where to stop"
 msgstr ""
 
+#: src/features/player/settings-dialog.tsx
+msgid "Picture"
+msgstr ""
+
 #: src/app/settings/player.tsx
 #: src/features/player/options.tsx
 #: src/lib/input/actions.ts
@@ -3814,6 +4087,7 @@ msgstr ""
 msgid "Pink"
 msgstr ""
 
+#: src/app/guest/link-page.tsx
 #: src/app/item/_components/header.tsx
 #: src/app/item/_components/no-details.tsx
 #: src/app/live-tv/_components/channel-details.tsx
@@ -3949,6 +4223,7 @@ msgid "Play/Pause"
 msgstr ""
 
 #: src/app/settings/page.tsx
+#: src/features/player/settings-dialog.tsx
 #: src/lib/hosts/shell/exo-stats.ts
 #: src/lib/hosts/shell/player.ts
 #: src/lib/playback/webgpu.ts
@@ -4122,6 +4397,10 @@ msgstr ""
 
 #: src/app/calendar/page.tsx
 msgid "Previous month"
+msgstr ""
+
+#: src/features/player/options.tsx
+msgid "Previous output"
 msgstr ""
 
 #: src/lib/input/keys.ts
@@ -4389,6 +4668,18 @@ msgstr ""
 msgid "Rename"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Render {label}"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Render only {label}"
+msgstr ""
+
+#: src/app/settings/audio.tsx
+msgid "Renders Dolby Atmos and surround sound for headphones, as Dolby Atmos for Headphones does. Not for sound passed through."
+msgstr ""
+
 #: src/features/playlists/playlists.tsx
 msgid "Repeat"
 msgstr ""
@@ -4405,6 +4696,7 @@ msgstr ""
 msgid "Report copied"
 msgstr ""
 
+#: src/lib/guest/guest-client.ts
 #: src/lib/jellyfin/client.ts
 msgid "Request failed ({status})"
 msgstr ""
@@ -4489,6 +4781,10 @@ msgstr ""
 
 #: src/lib/i18n.ts
 msgid "Retry"
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+msgid "Revoke"
 msgstr ""
 
 #: src/features/remote/remote-sheet.tsx
@@ -4660,6 +4956,7 @@ msgid "Search names, summaries and authors"
 msgstr ""
 
 #: src/app/settings/page.tsx
+#: src/features/player/settings-dialog.tsx
 msgid "Search settings"
 msgstr ""
 
@@ -4787,6 +5084,8 @@ msgstr ""
 
 #: src/app/settings/page.tsx
 #: src/components/shell/layout.tsx
+#: src/features/player/options.tsx
+#: src/features/player/settings-dialog.tsx
 msgid "Settings"
 msgstr ""
 
@@ -4804,6 +5103,19 @@ msgstr ""
 
 #: src/app/settings/subtitles.tsx
 msgid "Shadow"
+msgstr ""
+
+#: src/features/versions/version-list.tsx
+msgid "Share link"
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+#: src/features/versions/version-list.tsx
+msgid "Share link copied"
+msgstr ""
+
+#: src/features/share/share-links-card.tsx
+msgid "Share links"
 msgstr ""
 
 #: src/features/party/in-party.tsx
@@ -4982,6 +5294,22 @@ msgstr ""
 msgid "Signs and songs"
 msgstr ""
 
+#: src/app/settings/simkl.tsx
+msgid "Simkl"
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Simkl linked"
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Simkl linked as {username}"
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "Simkl signed this link out"
+msgstr ""
+
 #: src/app/settings/subtitles.tsx
 #: src/features/player/options.tsx
 msgid "Size"
@@ -5071,6 +5399,10 @@ msgstr ""
 msgid "Skipping"
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Slot"
+msgstr ""
+
 #: src/app/settings/_components/reaction-setting.tsx
 msgid "Slot {n}: {emoji}"
 msgstr ""
@@ -5118,6 +5450,10 @@ msgstr ""
 #: src/app/settings/browsing.tsx
 #: src/features/player/options.tsx
 msgid "Sound"
+msgstr ""
+
+#: src/features/player/options.tsx
+msgid "Sound for"
 msgstr ""
 
 #: src/app/history/page.tsx
@@ -5178,6 +5514,7 @@ msgid "Starting playback"
 msgstr ""
 
 #: src/features/remote/remote-sheet.tsx
+#: src/features/versions/version-list.tsx
 msgid "Starting…"
 msgstr ""
 
@@ -5199,8 +5536,17 @@ msgstr ""
 msgid "Status"
 msgstr ""
 
-#: src/app/settings/audio.tsx
+#: src/lib/playback/controller.ts
+#: src/lib/playback/sound.ts
 msgid "Stereo"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Stereo bypass L"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Stereo bypass R"
 msgstr ""
 
 #: src/features/remote/remote-sheet.tsx
@@ -5211,6 +5557,10 @@ msgstr ""
 
 #: src/features/downloads/choose-episodes.tsx
 msgid "Stop choosing"
+msgstr ""
+
+#: src/lib/guest/host.tsx
+msgid "Stop guest streaming"
 msgstr ""
 
 #: src/app/search/page.tsx
@@ -5224,6 +5574,10 @@ msgstr ""
 #: src/app/settings/about.tsx
 #: src/lib/playback/use-player.ts
 msgid "Stream engine"
+msgstr ""
+
+#: src/features/versions/version-list.tsx
+msgid "Stream link"
 msgstr ""
 
 #: src/app/player/page.tsx
@@ -5279,6 +5633,7 @@ msgstr ""
 #: src/app/settings/page.tsx
 #: src/app/settings/subtitles.tsx
 #: src/features/player/options.tsx
+#: src/features/player/settings-dialog.tsx
 #: src/features/remote/remote-sheet.tsx
 msgid "Subtitles"
 msgstr ""
@@ -5577,6 +5932,14 @@ msgstr ""
 msgid "The artwork of the title you're on, blurred and darkened, behind these pages. The version list shows it with title pages."
 msgstr ""
 
+#: src/app/settings/player.tsx
+msgid "The brightest your screen shows, which HDR video's highlights are mapped to. Brighter parts are rolled off below it. Set it to your screen's peak for the most accurate highlights."
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "The code expired. Close this and try again."
+msgstr ""
+
 #: src/features/community/browser.tsx
 msgid "The community site didn't answer. Try again in a moment."
 msgstr ""
@@ -5714,6 +6077,10 @@ msgstr ""
 msgid "The rest wait their turn."
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "The room in 3D: drag to turn it, double-click to reset"
+msgstr ""
+
 #: src/app/settings/playback.tsx
 msgid "The same for episodes marked as a recap."
 msgstr ""
@@ -5721,6 +6088,32 @@ msgstr ""
 #. Follows "Playback failed:"
 #: src/lib/playback/transcoding.ts
 msgid "the server could not convert this version"
+msgstr ""
+
+#: src/app/guest/page.tsx
+msgid "The server restarted; rejoin with the link"
+msgstr ""
+
+#. Follows "Playback failed:"
+#: src/lib/playback/use-player.ts
+msgid "the server stopped answering, as it does while it restarts. Resume once it is back."
+msgstr ""
+
+#: src/lib/playback/check.ts
+msgid "The service is at its limit right now. Try again shortly."
+msgstr ""
+
+#: src/lib/playback/check.ts
+msgid "The service needs an active subscription to play this version."
+msgstr ""
+
+#: src/lib/playback/check.ts
+msgid "The service refused this version: check its credentials."
+msgstr ""
+
+#: src/app/guest/link-page.tsx
+#: src/app/guest/page.tsx
+msgid "The source couldn't be opened"
 msgstr ""
 
 #. Follows "Playback failed:"
@@ -5876,6 +6269,10 @@ msgstr ""
 msgid "This device couldn't read what the party is playing."
 msgstr ""
 
+#: src/app/guest/page.tsx
+msgid "This guest invitation is incomplete"
+msgstr ""
+
 #: src/lib/playback/shaders.ts
 msgid "This is a GLSL shader. Convert it to a .wgsl pass file first."
 msgstr ""
@@ -5902,6 +6299,14 @@ msgstr ""
 
 #: src/app/link/page.tsx
 msgid "This link didn't start: {error}"
+msgstr ""
+
+#: src/app/guest/link-page.tsx
+msgid "This link has been revoked"
+msgstr ""
+
+#: src/app/guest/link-page.tsx
+msgid "This link is incomplete"
 msgstr ""
 
 #: src/app/sign-in/page.tsx
@@ -5956,12 +6361,28 @@ msgstr ""
 msgid "This trailer is gone."
 msgstr ""
 
+#: src/lib/playback/check.ts
+msgid "This version can't be played: the release is broken or no longer available."
+msgstr ""
+
+#: src/lib/playback/check.ts
+msgid "This version can't be played."
+msgstr ""
+
 #: src/app/player/page.tsx
 msgid "This version didn't start."
 msgstr ""
 
+#: src/lib/playback/check.ts
+msgid "This version doesn't contain the file for this title."
+msgstr ""
+
 #: src/app/player/page.tsx
 msgid "This version is no longer available."
+msgstr ""
+
+#: src/lib/playback/check.ts
+msgid "This version is still downloading to the service. Try again shortly."
 msgstr ""
 
 #: src/app/link/page.tsx
@@ -6034,8 +6455,20 @@ msgstr ""
 msgid "Too many tries. Wait a moment, then try again."
 msgstr ""
 
+#: src/features/player/scene-overlay.tsx
+msgid "Top back centre"
+msgstr ""
+
 #: src/app/settings/interface.tsx
 msgid "Top bar"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Top centre"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Top front centre"
 msgstr ""
 
 #: src/app/settings/interface.tsx
@@ -6167,6 +6600,10 @@ msgstr ""
 msgid "Unknown language"
 msgstr ""
 
+#: src/app/settings/simkl.tsx
+msgid "Unlink"
+msgstr ""
+
 #: src/features/player/picture-in-picture.tsx
 #: src/features/player/volume.tsx
 msgid "Unmute"
@@ -6218,6 +6655,10 @@ msgstr ""
 
 #: src/app/settings/_components/css-items.tsx
 msgid "Update {name} to version {version}?"
+msgstr ""
+
+#: src/components/shell/update-prompt.tsx
+msgid "Update available"
 msgstr ""
 
 #: src/components/shell/update-prompt.tsx
@@ -6315,6 +6756,10 @@ msgstr ""
 
 #: src/lib/hosts/shell/updates.ts
 msgid "Version {version} installs on the next start."
+msgstr ""
+
+#: src/lib/hosts/shell/updates.ts
+msgid "Version {version} is available."
 msgstr ""
 
 #: src/lib/hosts/shell/updates.ts
@@ -6441,6 +6886,14 @@ msgstr ""
 msgid "Waiting for peers to send…"
 msgstr ""
 
+#: src/app/guest/page.tsx
+msgid "Waiting for the host to choose a title…"
+msgstr ""
+
+#: src/features/player/scene-overlay.tsx
+msgid "Waiting for the renderer…"
+msgstr ""
+
 #: src/lib/streams/index.ts
 msgid "Wasted"
 msgstr ""
@@ -6462,6 +6915,7 @@ msgstr ""
 msgid "Watch parties"
 msgstr ""
 
+#: src/app/guest/page.tsx
 #: src/app/item/_components/actions.tsx
 #: src/components/shell/layout.tsx
 #: src/features/party/party-sheet.tsx
@@ -6540,6 +6994,10 @@ msgstr ""
 msgid "What the people you watch with say shows for a few seconds. It always stays in the party's chat."
 msgstr ""
 
+#: src/app/settings/audio.tsx
+msgid "What the sound is played for. The Dolby Atmos choices render Atmos and surround sound for this device's own speakers or for headphones; Automatic picks between them from the output in use, and passes through or decodes for HDMI and receivers as before."
+msgstr ""
+
 #: src/app/settings/cache.tsx
 msgid "What to save"
 msgstr ""
@@ -6550,6 +7008,10 @@ msgstr ""
 
 #: src/app/settings/_components/reaction-setting.tsx
 msgid "What you can send from a party's chat."
+msgstr ""
+
+#: src/app/settings/simkl.tsx
+msgid "What you watch, on any device signed in as you, is scrobbled to your Simkl account."
 msgstr ""
 
 #: src/app/settings/apps.tsx
@@ -6726,12 +7188,24 @@ msgstr ""
 msgid "You can change this later in Settings, under About."
 msgstr ""
 
+#: src/app/guest/page.tsx
+msgid "You left the party"
+msgstr ""
+
 #: src/lib/party/party.ts
 msgid "You left the party."
 msgstr ""
 
+#: src/app/guest/page.tsx
+msgid "You left the party's playback."
+msgstr ""
+
 #: src/app/live-tv/page.tsx
 msgid "You'll be reminded at {time}"
+msgstr ""
+
+#: src/app/guest/page.tsx
+msgid "You're invited to watch together"
 msgstr ""
 
 #: src/app/settings/player.tsx
@@ -6740,6 +7214,10 @@ msgstr ""
 
 #: src/app/settings/_components/version-settings.tsx
 msgid "Your badges"
+msgstr ""
+
+#: src/app/guest/page.tsx
+msgid "Your name"
 msgstr ""
 
 #: src/lib/playback/player-choice.ts
