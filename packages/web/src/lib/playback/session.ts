@@ -121,7 +121,9 @@ export function minimisePlayback(fallback: string): void {
 
 /** Leaves the player's page and stops, whatever Back does. */
 export function stopPlayback(fallback: string): void {
-  leaving = 'stop';
+  // Stopped before the page Back returns to is drawn, which takes seconds on a
+  // slow TV, and the video played on until it was.
+  set(null);
   goBack(fallback);
 }
 
