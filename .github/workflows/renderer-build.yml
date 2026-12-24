@@ -1,0 +1,122 @@
+name: Renderer Build
+
+# Builds the Android renderer (renderer.aar) from a fork of AIOStreams/renderer, as that
+# repository's own release job does, publishes it as a release here, and pins the Android
+# app to it in packages/android/renderer.pin on the branch this ran on.
+
+on:
+  # Changing this file builds with the defaults, as a new workflow can't be dispatched off the default branch.
+  push:
+    paths: ['.github/workflows/renderer-build.yml']
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Renderer repository to build
+        default: ThePotato97/aiostreamsrenderer
+      ref:
+        description: Branch, tag or commit of it
+        default: aiostreams
+
+permissions:
+  contents: write
+
+concurrency:
+  group: renderer-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+    defaults:
+      run:
+        working-directory: renderer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || 'ThePotato97/aiostreamsrenderer' }}
+          ref: ${{ inputs.ref || 'aiostreams' }}
+          path: renderer
+          fetch-depth: 0
+      - id: source
+        run: |
+          commit=$(git rev-parse HEAD)
+          base=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=${base#v}+${commit::7}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, thumbv7neon-linux-androideabi, x86_64-linux-android
+      # A fork has no V8 releases of its own: they come from upstream, checked against the fork's sums.
+      - name: V8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v8-$(cat v8/version.txt)" -R AIOStreams/renderer \
+            -p libscript-android.tar.gz -p libscript-android-licenses.json
+          sha256sum -c --ignore-missing v8/SHA256SUMS
+          mkdir -p v8/prebuilt
+          tar -xzf libscript-android.tar.gz -C v8/prebuilt
+      - run: npm ci --prefix dom
+      - run: node scripts/sources.mjs
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Licences
+        run: |
+          cargo about generate --format json --manifest-path crates/android/Cargo.toml --target aarch64-linux-android -o "$RUNNER_TEMP/crates.json"
+          mkdir -p android/src/main/assets
+          node scripts/licenses.mjs android/src/main/assets/renderer-licenses.json --renderer "${{ steps.source.outputs.version }}" \
+            --crates "$RUNNER_TEMP/crates.json" libscript-android-licenses.json
+      - name: Native libraries
+        run: node scripts/android.mjs
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+      - name: Library
+        working-directory: renderer/android
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          mkdir ../dist
+          cp build/outputs/aar/renderer-release.aar ../dist/renderer.aar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: renderer-android
+          path: renderer/dist
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: renderer-${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: renderer-android
+          path: dist
+      - name: Release
+        run: |
+          tag=${TAG//+/-}
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          gh release view "$tag" >/dev/null 2>&1 && gh release delete "$tag" --yes --cleanup-tag
+          gh release create "$tag" dist/renderer.aar --target "$GITHUB_SHA" --prerelease \
+            --title "Renderer ${{ needs.build.outputs.version }}" \
+            --notes "Android renderer built from ${{ inputs.repository || 'ThePotato97/aiostreamsrenderer' }}@${{ needs.build.outputs.commit }}."
+      - name: Pin
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/renderer.aar"
+          printf 'url=%s\nsha256=%s\n' "$url" "$(sha256sum dist/renderer.aar | cut -d' ' -f1)" > packages/android/renderer.pin
+          git diff --quiet && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm "build(android): pin the renderer built from ${{ inputs.repository || 'ThePotato97/aiostreamsrenderer' }}@${{ needs.build.outputs.commit }}" packages/android/renderer.pin
+          git push origin "HEAD:$GITHUB_REF_NAME"
