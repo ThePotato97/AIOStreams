@@ -100,17 +100,24 @@ export function useShellInfo(): ShellInfo | null {
 }
 
 let lowMemory: Promise<boolean> | null = null;
+let lowMemoryKnown: boolean | undefined;
 
-/** Whether the app says the device is too small for extras like trailers; asked once. */
+/**
+ * Whether the app says the device is too small for extras like trailers; asked once. Until it answers, the
+ * app counts as small, so a page's first render doesn't start a trailer it then takes away.
+ */
 export function useLowMemory(): boolean {
-  const [low, setLow] = React.useState(false);
+  const [low, setLow] = React.useState(() => lowMemoryKnown ?? !!appBridge());
   React.useEffect(() => {
     if (!appBridge()) return;
     let live = true;
     lowMemory ??= ask({ type: 'app-info' }, 'app-info')
       .then((m) => !!m.lowMemory)
       .catch(() => false);
-    void lowMemory.then((v) => live && setLow(v));
+    void lowMemory.then((v) => {
+      lowMemoryKnown = v;
+      if (live) setLow(v);
+    });
     return () => {
       live = false;
     };
