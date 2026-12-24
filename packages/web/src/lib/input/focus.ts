@@ -1,3 +1,4 @@
+import { appLog } from '@/lib/hosts/shell/bridge';
 import { drift, glideBy, glideTo, headedTo } from './glide';
 import { noteMove } from './pace';
 import { pageRtl } from '@/lib/direction';
@@ -1140,7 +1141,9 @@ function traceMove(
       ].filter(Boolean);
       return `${name(el)}@${box(r)}${why.length ? '[' + why.join(',') + ']' : ''}`;
     });
-  console.warn(
+  appLog(
+    'info',
+    // eslint-disable-next-line lingui/no-unlocalized-strings -- a log line
     `nav ${dir} from ${name(from)}@${box(at)} to ${to ? name(to) : '-'} view ${innerWidth}x${innerHeight} | ${seen.join(' | ')}`
   );
 }
