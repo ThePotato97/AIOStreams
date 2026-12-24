@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import {
   APIError,
   constants,
+  appConfig,
   createLogger,
   createProxy,
   DebridError,
@@ -23,6 +24,7 @@ import {
   onPlay,
   withPlayPath,
   probeResolvedLink,
+  probeOwnStream,
   ENGINE_STREAM_PATH_PREFIX,
   USENET_STREAM_PATH_PREFIX,
   FeatureControl,
@@ -346,13 +348,17 @@ router.get(
         // clip: the check opens it. Our own routes (usenet engine, proxy) check
         // their releases themselves.
         const link = played?.url ?? result.url;
-        const ours =
+        // The usenet engine offers a release while its completeness check
+        // still runs, so its stream is opened too: one with files gone from
+        // usenet fails here, and failover moves on before the player opens it.
+        const engine =
           link.includes(ENGINE_STREAM_PATH_PREFIX) ||
-          link.includes(USENET_STREAM_PATH_PREFIX) ||
-          link.includes(constants.BUILTIN_PROXY_PATH_PREFIX);
-        const problem = ours
-          ? null
-          : await probeResolvedLink(link, { clientIp });
+          link.includes(USENET_STREAM_PATH_PREFIX);
+        const problem = engine
+          ? await probeOwnStream(link, appConfig.bootstrap.internalUrl)
+          : link.includes(constants.BUILTIN_PROXY_PATH_PREFIX)
+            ? null
+            : await probeResolvedLink(link, { clientIp });
         if (problem) {
           logger.info({ problem }, 'playback check: resolved link won’t play');
           sendPlaybackError(req, res, {

@@ -109,6 +109,7 @@ export {
   resolvePlaybackTarget,
   resolveExternalTarget,
   probeResolvedLink,
+  probeOwnStream,
   parsePlaybackUrl,
   decodeFileInfo,
 } from './main/failover.js';

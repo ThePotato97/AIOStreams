@@ -1,4 +1,5 @@
 import { createLogger, makeRequest } from '../utils/index.js';
+import { constants } from '../utils/index.js';
 import { fromUrlSafeBase64 } from '../utils/general.js';
 import { decryptString } from '../utils/crypto.js';
 import {
@@ -305,6 +306,80 @@ export async function probeResolvedLink(
       // already closed
     }
   }
+}
+
+/**
+ * Whether a stream from this server's own usenet engine starts like a video
+ * file. The engine passes a release whose completeness check is still running
+ * (or that it fills over missing parts), so a player opening a release with
+ * files gone from usenet got bytes no reader takes. Read through the internal
+ * address with the app's marker, so a failed import answers as an error.
+ * Resolves with the reason it won't play, or null when it will.
+ */
+export async function probeOwnStream(
+  url: string,
+  internalUrl: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  let target: string;
+  try {
+    const from = new URL(url);
+    const to = new URL(from.pathname + from.search, internalUrl);
+    to.searchParams.set(constants.PLAY_PATH_MARKER, 'jellyfin');
+    target = to.toString();
+  } catch {
+    return null;
+  }
+  let res: Awaited<ReturnType<typeof makeRequest>>;
+  try {
+    res = await makeRequest(target, {
+      timeout: OWN_STREAM_TIMEOUT_MS,
+      method: 'GET',
+      signal,
+      headers: { Range: `bytes=0-${OWN_STREAM_HEAD - 1}` },
+    });
+  } catch (err) {
+    return `the release didn't open (${(err as Error).message})`;
+  }
+  try {
+    if (res.status < 200 || res.status >= 300) {
+      const detail = await res
+        .json()
+        .then((b: any) => b?.error?.message ?? b?.detail)
+        .catch(() => undefined);
+      return detail ?? `the release answered ${res.status}`;
+    }
+    const head = new Uint8Array(await res.arrayBuffer()).subarray(0, 16);
+    return looksLikeMedia(head)
+      ? null
+      : 'the release does not start like a video file (parts are missing)';
+  } catch (err) {
+    return `the release could not be read (${(err as Error).message})`;
+  }
+}
+
+const OWN_STREAM_HEAD = 4096;
+const OWN_STREAM_TIMEOUT_MS = 20000;
+
+/** Matroska/WebM, MP4/MOV, MPEG-TS/M2TS, MPEG-PS, AVI, FLV, Ogg, ASF. */
+function looksLikeMedia(b: Uint8Array): boolean {
+  const at = (o: number, ...bytes: number[]) =>
+    bytes.every((v, i) => b[o + i] === v);
+  return (
+    at(0, 0x1a, 0x45, 0xdf, 0xa3) ||
+    at(4, 0x66, 0x74, 0x79, 0x70) ||
+    at(4, 0x6d, 0x6f, 0x6f, 0x76) ||
+    at(4, 0x66, 0x72, 0x65, 0x65) ||
+    at(4, 0x6d, 0x64, 0x61, 0x74) ||
+    at(4, 0x77, 0x69, 0x64, 0x65) ||
+    b[0] === 0x47 ||
+    b[4] === 0x47 ||
+    at(0, 0x00, 0x00, 0x01, 0xba) ||
+    at(0, 0x52, 0x49, 0x46, 0x46) ||
+    at(0, 0x46, 0x4c, 0x56) ||
+    at(0, 0x4f, 0x67, 0x67, 0x53) ||
+    at(0, 0x30, 0x26, 0xb2, 0x75)
+  );
 }
 
 /** One attempt the orchestrator can race or sequence. */
