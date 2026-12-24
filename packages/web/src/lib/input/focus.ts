@@ -929,9 +929,13 @@ export function navigationBack(): {
 } | null {
   const nav = document.querySelector<HTMLElement>('[data-nav-back]');
   // Narrow windows hide some navigations, and bars some of their entries.
-  const entry = [
+  const current = [
     ...(nav?.querySelectorAll<HTMLElement>('[aria-current=page]') ?? []),
-  ].find((el) => el.getClientRects().length);
+  ];
+  // The app's own renderer can give a shown entry no size, so with none measured, the one shown.
+  const entry =
+    current.find((el) => el.getClientRects().length) ??
+    current.find((el) => el.checkVisibility?.() ?? true);
   if (!nav || !entry || nav.contains(document.activeElement)) return null;
   return { entry, dir: navSide(nav.dataset.navBack)! };
 }
