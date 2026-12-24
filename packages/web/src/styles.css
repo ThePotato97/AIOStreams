@@ -677,3 +677,41 @@ html[data-blur-spoilers]:not([data-tv])
     opacity: 0;
   }
 }
+
+/*
+ * The TV rail lives in the sidebar, which narrow screens hide; a TV can lay a page out under 1024
+ * CSS pixels wide (a 720p one does at its scale), where the rail would be gone with nothing in its
+ * place. The docked rail stays, with the page's room beside it.
+ */
+@media (max-width: 1023.98px) {
+  html[data-nav='tv-rail'] .UI-AppLayoutSidebar__root {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  html[data-nav='tv-rail'] .sidebar-slim > .appLayout {
+    padding-inline-start: 5rem;
+  }
+  html[data-nav='tv-rail'] .sidebar-sm > .appLayout {
+    padding-inline-start: 12rem;
+  }
+}
+
+/* A short screen (720p at a TV's scale is 540 CSS pixels) fits the rail's entries, Settings last, without scrolling. */
+@media (max-height: 680px) {
+  [data-ui='tv-rail'] .h-12 {
+    height: 2.25rem;
+  }
+  [data-ui='tv-rail'] .py-8 {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+  [data-ui='tv-rail'] .mb-6 {
+    margin-bottom: 0.5rem;
+  }
+  [data-ui='tv-rail'] .gap-1 {
+    gap: 0;
+  }
+}
