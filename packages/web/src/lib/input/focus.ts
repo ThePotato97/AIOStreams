@@ -1005,6 +1005,14 @@ export function move(dir: Direction): boolean {
       return true;
     }
   }
+  if (!near && !exit) {
+    // Nothing further that way on the page, the navigation if it lies there, as Back would bring it.
+    const nav = navigationBack();
+    if (nav?.dir === dir) {
+      moveTo(nav.entry, dir);
+      return true;
+    }
+  }
   if (!near) {
     // Out of such a box with nowhere it came from, the page's start.
     const start = out ? first(root) : null;

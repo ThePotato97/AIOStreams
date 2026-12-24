@@ -705,7 +705,27 @@ class MainActivity : ComponentActivity() {
         (started && mini.onTouch(event)) || super.dispatchTouchEvent(event)
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        (started && buttons.handle(event)) || super.dispatchKeyEvent(event)
+        (started && buttons.handle(event)) || (started && menuKey(event)) || super.dispatchKeyEvent(event)
+
+    /**
+     * A remote's Menu button, which the app's own renderer doesn't pass on: Android would open the
+     * activity's options menu, empty and unseen, which takes every key until Menu closes it again.
+     * The WebView hands it to the page itself.
+     */
+    private fun menuKey(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_MENU || !renderer.chosen) return false
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) sendMenu(true)
+            KeyEvent.ACTION_UP -> sendMenu(false)
+        }
+        return true
+    }
+
+    private fun sendMenu(down: Boolean) = page.send(buildJsonObject {
+        put("type", "gamepad")
+        put("input", "ContextMenu")
+        put("down", down)
+    })
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
