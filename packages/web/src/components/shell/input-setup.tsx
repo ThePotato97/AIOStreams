@@ -58,6 +58,14 @@ function back(history: History): boolean {
 function towardNavigation(): boolean {
   const back = navigationBack();
   if (!back) return false;
+  // A page below the navigation's own (a Settings section, say) goes up a level first.
+  const up = document.querySelector<HTMLElement>(
+    '[data-page]:not([inert]) [data-ui="back-button"] button'
+  );
+  if (up) {
+    up.click();
+    return true;
+  }
   const top = pageTop();
   if (top) focusOn(top);
   else moveTo(back.entry, back.dir, { byBack: true });
