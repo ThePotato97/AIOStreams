@@ -48,7 +48,7 @@ function UpdatesCard({ updates }: { updates: AppUpdates }) {
         onValueChange={(v) => setSetting(v as 'stable' | 'nightly')}
       />
       <SettingsRow label={t`Status`} help={updateStatus(update, updates)}>
-        {update?.state === 'ready' ? (
+        {update?.state === 'ready' || update?.state === 'available' ? (
           <Button intent="white" className={button} onClick={updates.apply}>
             {applyLabel(updates)}
           </Button>

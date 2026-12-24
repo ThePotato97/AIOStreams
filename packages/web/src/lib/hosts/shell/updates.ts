@@ -33,9 +33,16 @@ export function updateStatus(
       return t`This copy does not update itself.`;
     case 'checking':
       return t`Checking…`;
+    case 'available': {
+      const version = update.version ?? '';
+      return t`Version ${version} is available.`;
+    }
     case 'downloading': {
       const version = update.version ?? '';
-      return t`Downloading version ${version}…`;
+      const progress = update.progress;
+      return progress == null
+        ? t`Downloading version ${version}…`
+        : t`Downloading version ${version}… ${progress}%`;
     }
     case 'ready': {
       const version = update.version ?? '';

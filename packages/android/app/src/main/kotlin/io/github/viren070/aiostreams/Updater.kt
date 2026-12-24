@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
@@ -48,10 +49,15 @@ class Updater(
     private val installed = if ("-nightly" in BuildConfig.VERSION_NAME) "nightly" else "stable"
     private var channel = installed
     private var ready: Ready? = null
+    /** Found on the feed and offered, downloaded only once the user asks to install it. */
+    private var found: Found? = null
+    private var checkedAt = 0L
     /** Waiting on the user to let this app install apps. */
     private var installing = false
 
     private class Ready(val file: File, val version: String)
+
+    private class Found(val version: String, val url: String, val name: String, val sha256: String)
 
     private val recheck = object : Runnable {
         override fun run() {
@@ -91,13 +97,18 @@ class Updater(
     fun handle(type: String, message: JsonObject): Boolean {
         when (type) {
             "update-check" -> check(message["channel"]?.jsonPrimitive?.contentOrNull)
-            "update-apply" -> beforeInstall { worker.execute { apply() } }
+            "update-apply" -> beforeInstall { worker.execute { download(); apply() } }
             else -> return false
         }
         return true
     }
 
     fun onResume() {
+        // Back in front, after a while away: Android often keeps the app running for days.
+        if (SystemClock.elapsedRealtime() - checkedAt > RESUME_CHECK_MS) {
+            main.removeCallbacks(recheck)
+            main.post(recheck)
+        }
         if (installing && canInstall()) {
             installing = false
             worker.execute { apply() }
@@ -114,9 +125,11 @@ class Updater(
     private fun check(requested: String?) = worker.execute {
         // A build the release workflow didn't sign can't take its updates.
         if (BuildConfig.DEBUG) return@execute report("off")
+        checkedAt = SystemClock.elapsedRealtime()
         if (requested != null && requested != channel) {
             channel = requested
             ready = null
+            found = null
         }
         ready?.let { return@execute report("ready", it.version) }
         report("checking")
@@ -131,22 +144,49 @@ class Updater(
                 ?: return@execute report("error", error = activity.getString(R.string.update_no_build))
             val apk = apks[abi]!!.jsonObject.let { it["packed"]?.jsonObject ?: it }
             val name = apk["name"]!!.jsonPrimitive.content
-            report("downloading", version)
-            val file = File(folder.apply { mkdirs() }, name.removeSuffix(XZ))
-            fetch("$feed/$name").use { response ->
-                val body = response.body.byteStream()
-                val bytes = if (name.endsWith(XZ)) XZInputStream(body, MAX_UNPACK_KB) else body
-                file.outputStream().use { bytes.copyTo(it) }
-            }
-            if (sha256(file) != apk["sha256"]!!.jsonPrimitive.content) {
-                file.delete()
-                return@execute report("error", error = activity.getString(R.string.update_damaged))
-            }
-            ready = Ready(file, version)
-            report("ready", version)
+            found = Found(version, "$feed/$name", name, apk["sha256"]!!.jsonPrimitive.content)
+            // Offered now; the download, minutes on a slow TV, waits for Install.
+            report("available", version)
         } catch (e: Exception) {
             AppLog.w(TAG, "update check", e)
             report("error", error = e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** On the worker: fetches what [check] found, unless it's here already. */
+    private fun download() {
+        if (ready != null) return
+        val update = found ?: return
+        try {
+            report("downloading", update.version, progress = 0)
+            val file = File(folder.apply { mkdirs() }, update.name.removeSuffix(XZ))
+            fetch(update.url).use { response ->
+                val total = response.body.contentLength()
+                var read = 0L
+                var shown = -1
+                val counted = object : java.io.FilterInputStream(response.body.byteStream()) {
+                    override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { n ->
+                        if (n <= 0 || total <= 0) return@also
+                        read += n
+                        val percent = (read * 100 / total).toInt()
+                        if (percent != shown) {
+                            shown = percent
+                            report("downloading", update.version, progress = percent)
+                        }
+                    }
+                }
+                val bytes = if (update.name.endsWith(XZ)) XZInputStream(counted, MAX_UNPACK_KB) else counted
+                file.outputStream().use { bytes.copyTo(it) }
+            }
+            if (sha256(file) != update.sha256) {
+                file.delete()
+                return report("error", update.version, activity.getString(R.string.update_damaged))
+            }
+            ready = Ready(file, update.version)
+            report("ready", update.version)
+        } catch (e: Exception) {
+            AppLog.w(TAG, "update download", e)
+            report("error", update.version, e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -200,13 +240,14 @@ class Updater(
         }
     }
 
-    private fun report(state: String, version: String? = null, error: String? = null) {
+    private fun report(state: String, version: String? = null, error: String? = null, progress: Int? = null) {
         val message = buildJsonObject {
             put("type", "update-state")
             put("state", state)
             put("channel", channel)
             put("version", version)
             put("error", error)
+            put("progress", progress)
         }
         main.post { send(message) }
     }
@@ -215,6 +256,7 @@ class Updater(
         const val TAG = "updates"
         const val INSTALLED = "io.github.viren070.aiostreams.UPDATE_INSTALLED"
         const val RECHECK_MS = 6 * 60 * 60 * 1000L
+        const val RESUME_CHECK_MS = 15 * 60 * 1000L
         const val XZ = ".xz"
         const val MAX_UNPACK_KB = 32 * 1024
 

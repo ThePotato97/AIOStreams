@@ -13,43 +13,41 @@ const offered = new Set<string>();
 
 export function UpdatePrompt({ updates }: { updates: AppUpdates }) {
   const update = updates.useStatus();
-  const ready = update?.state === 'ready' ? update : null;
-  const [asking, setAsking] = React.useState<string | null>(null);
+  // Offered as soon as it's found; where the app downloads on Install, that waits for it.
+  const offer =
+    update?.state === 'ready' || update?.state === 'available' ? update : null;
+  const [asking, setAsking] = React.useState(false);
   React.useEffect(() => {
-    if (!ready || offered.has(ready.version ?? '')) return;
-    offered.add(ready.version ?? '');
-    const text = updateStatus(ready, updates);
+    if (!offer || offered.has(offer.version ?? '')) return;
+    offered.add(offer.version ?? '');
     // A remote can't reach a toast.
     if (tvLayout()) {
-      setAsking(text);
+      setAsking(true);
       return;
     }
     toast.custom(
       (id) => (
-        <UpdateCard
-          updates={updates}
-          text={text}
-          onLater={() => toast.dismiss(id)}
-        />
+        <UpdateCard updates={updates} onLater={() => toast.dismiss(id)} />
       ),
       { duration: Infinity }
     );
-  }, [ready, updates]);
+  }, [offer, updates]);
+  const busy = update?.state === 'downloading';
   return (
     <Modal
       data-ui="dialog"
       data-name="update"
-      open={!!asking}
-      onOpenChange={(open) => !open && setAsking(null)}
-      title={t`Update ready`}
-      description={asking}
+      open={asking}
+      onOpenChange={(open) => !open && setAsking(false)}
+      title={update?.state === 'ready' ? t`Update ready` : t`Update available`}
+      description={updateStatus(update, updates)}
       contentClass="max-w-md"
     >
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button
           intent="gray-outline"
           className="rounded-full"
-          onClick={() => setAsking(null)}
+          onClick={() => setAsking(false)}
         >
           <Trans>Later</Trans>
         </Button>
@@ -57,10 +55,9 @@ export function UpdatePrompt({ updates }: { updates: AppUpdates }) {
           intent="white"
           className="rounded-full"
           autoFocus
-          onClick={() => {
-            setAsking(null);
-            updates.apply();
-          }}
+          loading={busy}
+          // Stays open over the download, then Android's installer takes over.
+          onClick={() => updates.apply()}
         >
           {applyLabel(updates)}
         </Button>
@@ -71,18 +68,22 @@ export function UpdatePrompt({ updates }: { updates: AppUpdates }) {
 
 function UpdateCard({
   updates,
-  text,
   onLater,
 }: {
   updates: AppUpdates;
-  text: string;
   onLater(): void;
 }) {
+  const update = updates.useStatus();
+  const text = updateStatus(update, updates);
   return (
     <div data-ui="update-toast" className="w-full space-y-3">
       <div>
         <p className="font-semibold">
-          <Trans>Update ready</Trans>
+          {update?.state === 'ready' ? (
+            <Trans>Update ready</Trans>
+          ) : (
+            <Trans>Update available</Trans>
+          )}
         </p>
         <p className="mt-1 text-xs font-normal text-[--muted] [overflow-wrap:anywhere]">
           {text}
@@ -101,6 +102,7 @@ function UpdateCard({
           size="sm"
           intent="white"
           className="rounded-full"
+          loading={update?.state === 'downloading'}
           onClick={updates.apply}
         >
           {applyLabel(updates)}

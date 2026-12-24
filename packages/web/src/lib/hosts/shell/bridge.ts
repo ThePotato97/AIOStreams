@@ -164,10 +164,20 @@ export type ShellMessage =
     }
   | {
       type: 'update-state';
-      state: 'checking' | 'downloading' | 'ready' | 'current' | 'error' | 'off';
+      /** available: found, and downloaded only once asked to install (Android). */
+      state:
+        | 'checking'
+        | 'available'
+        | 'downloading'
+        | 'ready'
+        | 'current'
+        | 'error'
+        | 'off';
       channel: 'stable' | 'nightly' | null;
       version: string | null;
       error: string | null;
+      /** While downloading, in percent, when the app knows the size. */
+      progress?: number | null;
     }
   | {
       type: 'discord-status';
