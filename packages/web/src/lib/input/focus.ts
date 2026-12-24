@@ -997,6 +997,7 @@ export function move(dir: Direction): boolean {
     if (inside && entered.contains(inside)) near = inside;
   }
   near ??= intoPanel(from, dir) ?? nearest(within, from, dir);
+  traceMove(within, from, dir, near);
   const wait = waitsFor(within, rectOf(from), near, dir);
   bars = null;
   drifts = [];
@@ -1097,4 +1098,49 @@ export function activate(key?: string): boolean {
   key ??= isTextField(el) ? 'Enter' : ' ';
   if (!sendKey(key, { quiet: true }).defaultPrevented) el.click();
   return true;
+}
+
+// TEMPORARY: what a move measured, in the app's log, to find why the app's own renderer
+// skips some rows and the TV rail. Remove once that is fixed.
+function traceMove(
+  root: Element,
+  from: HTMLElement,
+  dir: Direction,
+  to: HTMLElement | null
+): void {
+  const name = (el: Element) =>
+    (
+      el.getAttribute('aria-label') ||
+      el.textContent?.trim() ||
+      el.tagName
+    ).slice(0, 18);
+  const box = (r: DOMRect) =>
+    `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}x${Math.round(r.height)}`;
+  const at = from.getBoundingClientRect();
+  const ahead = (r: DOMRect) =>
+    dir === 'down'
+      ? r.top >= at.top + 1
+      : dir === 'up'
+        ? r.bottom <= at.bottom - 1
+        : dir === 'left'
+          ? r.right <= at.right - 1
+          : r.left >= at.left + 1;
+  const seen = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    .filter((el) => el !== from)
+    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .filter(({ r }) => ahead(r))
+    .slice(0, 14)
+    .map(({ el, r }) => {
+      const why = [
+        ruledOut(el) && 'ruled',
+        el.closest('[data-nav-out]') && 'out',
+        !canFocus(el, r) && 'nofocus',
+        el.closest(GROUP) && 'grp',
+        barOf(el) && 'bar',
+      ].filter(Boolean);
+      return `${name(el)}@${box(r)}${why.length ? '[' + why.join(',') + ']' : ''}`;
+    });
+  console.warn(
+    `nav ${dir} from ${name(from)}@${box(at)} to ${to ? name(to) : '-'} view ${innerWidth}x${innerHeight} | ${seen.join(' | ')}`
+  );
 }
