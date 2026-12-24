@@ -1,5 +1,6 @@
 import React from 'react';
 import { useElementScrollRestoration } from '@tanstack/react-router';
+import { keyboardFocus } from '@/lib/input/focus';
 
 /** A new page's jump to its top, which isn't anyone scrolling. */
 let newPageJump = false;
@@ -34,6 +35,12 @@ export function useScrollAway(
     let last = window.scrollY;
     const onScroll = () => {
       const y = window.scrollY;
+      // Steered by a remote, keyboard or gamepad, the bar stays: focus only moves to what's on screen.
+      if (keyboardFocus()) {
+        setAway(false);
+        last = y;
+        return;
+      }
       if (newPageJump) {
         // Every bar's listener sees this event before the next task.
         setTimeout(() => (newPageJump = false));

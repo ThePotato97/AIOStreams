@@ -4,11 +4,12 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.view.InputDevice
 
 /**
  * Whether this device is used as a TV: from across the room, with a remote. Android TV and Google
  * TV say so with their UI mode; projectors and set-top boxes on a launcher of their own (Nebula,
- * many Android boxes) often don't, but declare TV features, or have no touchscreen at all, which
+ * many Android boxes) often don't, but declare TV features, or have no touchscreen at all (whatever they declare), which
  * leaves a remote, D-pad or controller to steer the app.
  */
 object Television {
@@ -32,7 +33,15 @@ object Television {
         if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) || pm.hasSystemFeature(television)) return true
         // A computer (a Chromebook) without a touchscreen still has its mouse and keyboard.
         if (pm.hasSystemFeature(PC)) return false
-        return !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        if (!pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) return true
+        // Many projectors and boxes declare a touchscreen they don't have (Android's compatibility
+        // rules all but ask them to), so what counts is a touchscreen among the connected devices.
+        return !touchscreenConnected()
+    }
+
+    private fun touchscreenConnected(): Boolean = InputDevice.getDeviceIds().any { id ->
+        val device = InputDevice.getDevice(id) ?: return@any false
+        !device.isVirtual && device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
     }
 
     /** PackageManager.FEATURE_PC, from API 27. */
