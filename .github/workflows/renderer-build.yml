@@ -15,7 +15,7 @@ on:
         default: ThePotato97/aiostreamsrenderer
       ref:
         description: Branch, tag or commit of it
-        default: aiostreams
+        default: aiostreams-0.9
 
 permissions:
   contents: write
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: ${{ inputs.repository || 'ThePotato97/aiostreamsrenderer' }}
-          ref: ${{ inputs.ref || 'aiostreams' }}
+          ref: ${{ inputs.ref || 'aiostreams-0.9' }}
           path: renderer
           fetch-depth: 0
       - id: source
