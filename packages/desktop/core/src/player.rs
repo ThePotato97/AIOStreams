@@ -942,6 +942,21 @@ fn follow_subtitle(mpv: &Mpv, subtitles: &Mutex<SubtitleScale>, name: &str, valu
     }
 }
 
+/// Where mpv keeps its window between files (`force-window`), its output also keeps the last
+/// frames until the next file's arrive, and with them the decoder's surfaces: hundreds of MB of
+/// video memory after a 4K file. Closing the output frees them, and reopening it has it ready for
+/// the next file.
+fn free_video_memory(mpv: &Mpv) {
+    if text(mpv, "force-window").as_deref() != Some("yes") {
+        return;
+    }
+    for value in ["no", "yes"] {
+        if let Err(e) = mpv.set_property("force-window", value) {
+            log::warn!("mpv force-window={value}: {e}");
+        }
+    }
+}
+
 fn pump(
     mpv: &Mpv,
     emit: &Emit,
@@ -966,6 +981,8 @@ fn pump(
     let mut mpv_log = MpvLog::default();
     // Seeks restart playback too; only the first restart of a file is logged.
     let mut reported = false;
+    // Whether a file has loaded since mpv was last idle.
+    let mut played = false;
     // mpv's error names only the step that failed; its http reader's first error says why.
     let mut cause: Option<String> = None;
     let mut stripping = false;
@@ -1010,6 +1027,7 @@ fn pump(
                     emit(playback::event("start-file", false).unwrap())
                 }
                 Event::FileLoaded => {
+                    played = true;
                     if stripping {
                         let _ = mpv.command(&["vf", "remove", DOLBY_VISION_FILTER]);
                     }
@@ -1097,6 +1115,12 @@ fn pump(
                     id: DISPLAY_NAMES, ..
                 } => upscale.display_changed(mpv),
                 Event::Property { name, value, .. } => {
+                    if name == "idle-active"
+                        && value == Value::Bool(true)
+                        && std::mem::take(&mut played)
+                    {
+                        free_video_memory(mpv);
+                    }
                     follow_subtitle(mpv, subtitles, &name, &value);
                     if name == "track-list"
                         && let Ok(mut reference) = reference.lock()
