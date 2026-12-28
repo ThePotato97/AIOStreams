@@ -2,7 +2,9 @@ import { decodeImageTag } from '@aiostreams/core';
 
 /*
  * What a share link looks like where it's posted: a chat app fetches the link's page and reads its
- * Open Graph tags, then its oEmbed, without running the page's script.
+ * Open Graph tags, then its oEmbed, without running the page's script. Discord shows the page's
+ * component embed instead, a card laid out here
+ * (https://docs.discord.com/developers/link-previews/component-embeds).
  */
 
 /** What a link's preview shows besides its title, kept with the link as it's made. */
@@ -14,6 +16,8 @@ export interface LinkPreview {
   image?: string;
   /** The artwork is landscape, to show large. */
   wide?: boolean;
+  /** Its poster's address, sealed too, where the artwork is another picture. */
+  poster?: string;
 }
 
 /** What the preview reads of the owner's Jellyfin item. */
@@ -24,6 +28,8 @@ export interface PreviewItem {
   ImageTags?: Record<string, string>;
   BackdropImageTags?: string[];
   ParentBackdropImageTags?: string[];
+  /** An episode's own picture is a still: its show's is the poster. */
+  SeriesPrimaryImageTag?: string;
 }
 
 const MAX_OVERVIEW = 300;
@@ -53,6 +59,8 @@ export function previewOf(
     item.ImageTags?.Thumb;
   const tag = wide ?? item.ImageTags?.Primary;
   const image = tag && decodeImageTag(tag);
+  const posterTag = item.SeriesPrimaryImageTag ?? item.ImageTags?.Primary;
+  const poster = wide && posterTag && decodeImageTag(posterTag);
   return {
     overview: item.Overview ? shorten(item.Overview) : undefined,
     facts:
@@ -61,6 +69,7 @@ export function previewOf(
         .join(' · ') || undefined,
     image: image ? seal(image) : undefined,
     wide: image ? !!wide : undefined,
+    poster: poster ? seal(poster) : undefined,
   };
 }
 
@@ -69,9 +78,70 @@ export interface PreviewedLink {
   /** Its page's public address, without its secret. */
   url: string;
   title: string;
+  /** An invitation to the party playing the title. */
+  party?: boolean;
   preview: LinkPreview;
   /** Tells its artwork's address from the one before, where the title can change. */
   imageVersion?: string;
+}
+
+/** Its title on one line, for the apps that show no more. */
+const headline = (link: PreviewedLink) =>
+  link.party ? `Watch party: ${link.title}` : link.title;
+
+const pictureUrl = (link: PreviewedLink, picture: 'image' | 'poster') =>
+  `${link.url}/${picture}${link.imageVersion ? `?v=${link.imageVersion}` : ''}`;
+
+const escapeMarkdown = (text: string) =>
+  text.replace(/\s+/g, ' ').replace(/[\\*_~`|<>[\]()#:@-]/g, '\\$&');
+
+/** Discord's component types. */
+const SECTION = 9;
+const TEXT = 10;
+const THUMBNAIL = 11;
+const GALLERY = 12;
+const CONTAINER = 17;
+/** Discord ignores a larger one. */
+const MAX_CARD_BYTES = 3000;
+
+/**
+ * The link's card in Discord: the poster beside the text, the artwork under it. It has no button,
+ * which would need the link's secret.
+ */
+function cardOf(server: string, link: PreviewedLink): string | null {
+  const { overview, facts, image, wide, poster } = link.preview;
+  const text = {
+    type: TEXT,
+    content: [
+      `-# ${escapeMarkdown(link.party ? `${server} · Watch party` : server)}`,
+      `## ${escapeMarkdown(link.title)}`,
+      facts && `**${escapeMarkdown(facts)}**`,
+      overview && escapeMarkdown(overview),
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+  const thumbnail = poster ? 'poster' : image && !wide ? 'image' : null;
+  const media = (picture: 'image' | 'poster') => ({
+    media: { url: pictureUrl(link, picture) },
+  });
+  const card = JSON.stringify({
+    component: {
+      type: CONTAINER,
+      components: [
+        thumbnail
+          ? {
+              type: SECTION,
+              components: [text],
+              accessory: { type: THUMBNAIL, ...media(thumbnail) },
+            }
+          : text,
+        ...(image && wide ? [{ type: GALLERY, items: [media('image')] }] : []),
+      ],
+    },
+    // It sits in a script element, which a title could close.
+  }).replace(/</g, '\\u003c');
+  return Buffer.byteLength(card) <= MAX_CARD_BYTES ? card : null;
 }
 
 const escapeHtml = (text: string) =>
@@ -85,7 +155,7 @@ export function withPreview(
 ): string {
   const meta: [attribute: string, key: string, value: string | undefined][] = [
     ['property', 'og:site_name', server],
-    ['property', 'og:title', link?.title ?? server],
+    ['property', 'og:title', link ? headline(link) : server],
     [
       'property',
       'og:description',
@@ -95,11 +165,7 @@ export function withPreview(
   // No og:url: it would lack the secret, which the server never sees, and wouldn't play.
   if (link?.preview.image)
     meta.push(
-      [
-        'property',
-        'og:image',
-        `${link.url}/image${link.imageVersion ? `?v=${link.imageVersion}` : ''}`,
-      ],
+      ['property', 'og:image', pictureUrl(link, 'image')],
       ['property', 'og:image:alt', link.title],
       [
         'name',
@@ -114,7 +180,12 @@ export function withPreview(
     tags.push(
       `<link rel="alternate" type="application/json+oembed" href="${escapeHtml(`${link.url}/oembed`)}" title="${escapeHtml(link.title)}" />`
     );
-  const title = `<title>${escapeHtml(link?.title ?? server)}</title>`;
+  const card = link && cardOf(server, link);
+  if (card)
+    tags.push(
+      `<script id="discord:component-embed" type="application/json">${card}</script>`
+    );
+  const title = `<title>${escapeHtml(link ? headline(link) : server)}</title>`;
   // By function: a title may hold `$&`, which a replacement string would read.
   return html.replace(
     /<title>[^<]*<\/title>/,
@@ -130,7 +201,7 @@ export const oembedOf = (
 ) => ({
   version: '1.0',
   type: 'link',
-  title: link.title,
+  title: headline(link),
   author_name: link.preview.facts,
   provider_name: server,
   provider_url: origin,

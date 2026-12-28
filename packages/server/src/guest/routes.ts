@@ -1712,7 +1712,8 @@ async function previewedParty(
     };
   return {
     url,
-    title: `Watch party: ${entry.title}`,
+    title: entry.title,
+    party: true,
     preview: await Promise.race([
       partyPreview(req, binding, entry.itemId),
       new Promise<LinkPreview>((resolve) =>
@@ -1817,8 +1818,11 @@ export function createWatchRouter(webRoot: string): Router {
     if (!link) return void res.status(404).json({ error: 'No such link' });
     res.json(oembedOf(link, serverName(), publicOrigin(req)));
   });
-  watch.get('/:link/image', async (req, res) => {
-    const sealed = (await previewedLink(req))?.preview.image;
+  watch.get(['/:link/image', '/:link/poster'], async (req, res) => {
+    const preview = (await previewedLink(req))?.preview;
+    const sealed = req.path.endsWith('/poster')
+      ? preview?.poster
+      : preview?.image;
     const address = sealed && unseal(sealed);
     const image =
       address &&

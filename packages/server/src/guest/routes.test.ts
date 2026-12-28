@@ -1324,6 +1324,50 @@ describe("a share link's preview", () => {
     expect(image.headers.get('location')).toBeNull();
     expect(await image.text()).toBe('a picture');
   });
+  /** The page's card, as Discord reads it. */
+  const cardIn = (html: string) =>
+    JSON.parse(
+      /<script id="discord:component-embed" type="application\/json">(.*?)<\/script>/.exec(
+        html
+      )![1]
+    ).component;
+  it("lays out Discord's card: the poster beside the text, the artwork under it", async () => {
+    const link = await make({
+      ...FILM,
+      Name: 'A </script> *film*',
+      Overview: 'Short.',
+      BackdropImageTags: [`${fixture.upstream}/art/moved`],
+      ImageTags: { Primary: `${fixture.upstream}/art/ok?api_key=owners-key` },
+    });
+    const html = await (await page(link.path)).text();
+    expect(html).not.toContain('owners-key');
+    expect(html).not.toContain(link.secret);
+    const at = `${fixture.upstream}${link.path}`;
+    expect(cardIn(html)).toEqual({
+      type: 17,
+      components: [
+        {
+          type: 9,
+          components: [
+            {
+              type: 10,
+              content:
+                '-# My \\<Server\\>\n## A \\</script\\> \\*film\\*\n**2024 · 2h 46m**\nShort.',
+            },
+          ],
+          accessory: { type: 11, media: { url: `${at}/poster` } },
+        },
+        { type: 12, items: [{ media: { url: `${at}/image` } }] },
+      ],
+    });
+    expect(await (await page(`${link.path}/poster`)).text()).toBe('a picture');
+  });
+  it('lays out a card without pictures', async () => {
+    const link = await make(FILM);
+    const { components } = cardIn(await (await page(link.path)).text());
+    expect(components.map((c: { type: number }) => c.type)).toEqual([10]);
+    expect((await page(`${link.path}/poster`)).status).toBe(404);
+  });
   it.each(['svg', 'huge', 'gone'])('sends no %s artwork', async (kind) => {
     const link = await make({
       ...FILM,
@@ -1373,6 +1417,7 @@ describe("a party invitation's preview", () => {
       'property="og:title" content="Watch party: Episode"'
     );
     expect(html).toContain('property="og:description" content="Sand."');
+    expect(html).toContain('Watch party\\n## Episode\\n');
     const image = /property="og:image" content="([^"]+)"/.exec(html)?.[1];
     expect(image).toMatch(/\/image\?v=[0-9a-f]{8}$/);
     expect(html).not.toContain(secret);
