@@ -1,4 +1,5 @@
 import type { GuestArtwork, GuestFile } from '@aiostreams/core';
+import { watchRoot } from './watch-path';
 export interface GuestCurrent {
   revision: string;
   playlistItemId: string;
@@ -81,5 +82,5 @@ export class GuestApi {
   }
 }
 export function guestBase() {
-  return `${window.location.origin}${window.location.pathname.replace(/\/watch\/?$/, '')}/party/guest`;
+  return `${window.location.origin}${watchRoot(window.location.pathname)}/party/guest`;
 }

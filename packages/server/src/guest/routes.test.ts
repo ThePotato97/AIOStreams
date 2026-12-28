@@ -11,6 +11,8 @@ import {
 import express from 'express';
 import type { Server } from 'node:http';
 import * as nodeCrypto from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const fixture = vi.hoisted(() => ({
   enabled: true,
@@ -142,6 +144,8 @@ vi.mock('@aiostreams/core', async () => ({
   // For serveRangeStream: core's own.
   mimeForFilename: (await import('../../../core/src/shares/mime.js'))
     .mimeForFilename,
+  // A tag as the test writes it: the address itself.
+  decodeImageTag: (tag: string) => tag,
   lookupFor: (descriptor: unknown, runtimeMs?: number) =>
     descriptor ? { descriptor, runtimeMs } : null,
   msToTicks: (ms: number) => ms * 10_000,
@@ -183,10 +187,16 @@ vi.mock('@aiostreams/core', async () => ({
         return fixture.secretKey;
       },
     },
+    branding: { addonName: 'My <Server>' },
+    jellyfin: { imageMaxRelayBytes: 1000 },
     builtins: { debrid: { downloadMaxWaitTime: { '*': 120000 } } },
   },
 }));
+vi.mock('../middlewares/ratelimit.js', () => ({
+  staticRateLimiter: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
 vi.mock('../routes/jellyfin/context.js', () => ({
+  requestOrigin: () => 'http://unused',
   userForToken: async (token: string) =>
     token === 'host-token'
       ? { uuid: 'owner', payload: { p: 'password' }, profile: { id: '' } }
@@ -257,7 +267,11 @@ vi.mock('../routes/jellyfin/playback.js', () => ({
   ),
 }));
 import { decryptString } from '@aiostreams/core';
-import guestRouter, { CURRENT_WAIT, sweepShares } from './routes.js';
+import guestRouter, {
+  createWatchRouter,
+  CURRENT_WAIT,
+  sweepShares,
+} from './routes.js';
 import { guestSessions } from './sessions.js';
 import { BLOCK } from './source-reader.js';
 /** The guest sessions of the server running now (a restart imports them anew). */
@@ -355,6 +369,16 @@ beforeAll(async () => {
   // What a source can answer: the file, AIOStreams' placeholder clips (as
   // the real playback route redirects to them), an error page, or a 404.
   const files = express();
+  files.get('/art/ok', (_req, res) => {
+    res.type('image/jpeg').send(Buffer.from('a picture'));
+  });
+  files.get('/art/moved', (_req, res) => res.redirect('/art/ok'));
+  files.get('/art/svg', (_req, res) => {
+    res.type('image/svg+xml').send('<svg/>');
+  });
+  files.get('/art/huge', (_req, res) => {
+    res.type('image/png').send(Buffer.alloc(5000));
+  });
   files.use((req, _res, next) => {
     const internal =
       String(req.socket.localPort) === fixture.internal.split(':').pop();
@@ -451,6 +475,12 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use('/party/guest', guestRouter);
+  const webRoot = mkdtempSync(`${tmpdir()}/guest-web-`);
+  writeFileSync(
+    `${webRoot}/index.html`,
+    '<head><title>AIOStreams</title></head><body></body>'
+  );
+  app.use('/watch', createWatchRouter(webRoot));
   server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve, reject) => {
     server.on('listening', resolve);
@@ -1164,6 +1194,103 @@ describe('share links', () => {
       links: { id: string }[];
     };
     expect(listed.links.map((l) => l.id)).not.toContain(link.id);
+  });
+});
+describe("a share link's preview", () => {
+  const FILM = {
+    Name: 'Tom & "Jerry" $&',
+    Overview: `What <happens>. ${'word '.repeat(100)}`,
+    ProductionYear: 2024,
+    RunTimeTicks: 166 * 600_000_000,
+  };
+  const make = async (item: Record<string, unknown>) => {
+    fixture.hostItem = item;
+    const made = await api('/links', 'host-token', {
+      itemId: 'c'.repeat(32),
+      sourceId: 'source',
+    });
+    expect(made.status).toBe(200);
+    return (await made.json()) as { id: string; path: string; secret: string };
+  };
+  const page = (path: string) =>
+    originalFetch(`${new URL(base).origin}${path}`, { redirect: 'manual' });
+
+  it('describes the title in the page, without what plays it', async () => {
+    const art = `${fixture.upstream}/art/ok?api_key=owners-key`;
+    const link = await make({ ...FILM, BackdropImageTags: [art] });
+    expect(link.path).toBe(`/watch/${link.id}`);
+    const response = await page(link.path);
+    expect(response.headers.get('content-type')).toContain('text/html');
+    const html = await response.text();
+    const at = `${fixture.upstream}${link.path}`;
+    expect(html).toContain(
+      '<meta property="og:title" content="Tom &#38; &#34;Jerry&#34; $&#38;" />'
+    );
+    expect(html).toContain('content="What &#60;happens&#62;. word');
+    expect(html).toContain(
+      '<meta property="og:site_name" content="My &#60;Server&#62;" />'
+    );
+    expect(html).toContain(`property="og:image" content="${at}/image"`);
+    expect(html).toContain('content="summary_large_image"');
+    expect(html).toContain(
+      `type="application/json+oembed" href="${at}/oembed"`
+    );
+    expect(html).not.toContain(link.secret);
+    expect(html).not.toContain('owners-key');
+    // Sealed where it's kept, too.
+    await shared.backend.flush();
+    const stored = JSON.stringify(
+      await shared.db.query('SELECT * FROM fork_shared_records')
+    );
+    expect(stored).toContain(link.id);
+    expect(stored).not.toContain('owners-key');
+  });
+  it('answers its oEmbed, with the year and runtime as the author line', async () => {
+    const link = await make(FILM);
+    expect(await (await page(`${link.path}/oembed`)).json()).toEqual({
+      version: '1.0',
+      type: 'link',
+      title: FILM.Name,
+      author_name: '2024 · 2h 46m',
+      provider_name: 'My <Server>',
+      provider_url: fixture.upstream,
+    });
+  });
+  it('sends the artwork itself, never where it is', async () => {
+    const link = await make({
+      ...FILM,
+      ImageTags: { Primary: `${fixture.upstream}/art/moved` },
+    });
+    expect(await (await page(link.path)).text()).toContain('content="summary"');
+    const image = await page(`${link.path}/image`);
+    expect(image.status).toBe(200);
+    expect(image.headers.get('content-type')).toContain('image/jpeg');
+    expect(image.headers.get('location')).toBeNull();
+    expect(await image.text()).toBe('a picture');
+  });
+  it.each(['svg', 'huge', 'gone'])('sends no %s artwork', async (kind) => {
+    const link = await make({
+      ...FILM,
+      BackdropImageTags: [`${fixture.upstream}/art/${kind}`],
+    });
+    expect((await page(`${link.path}/image`)).status).toBe(404);
+  });
+  it('says nothing of a link that was revoked, or never was', async () => {
+    const link = await make(FILM);
+    await originalFetch(`${base}/links/${link.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer host-token' },
+    });
+    for (const path of [link.path, `/watch/${'z'.repeat(22)}`, '/watch']) {
+      const response = await page(path);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).not.toContain('Jerry');
+      expect(html).not.toContain('oembed');
+      expect(html).toContain('og:site_name');
+    }
+    expect((await page(`${link.path}/oembed`)).status).toBe(404);
+    expect((await page(`${link.path}/image`)).status).toBe(404);
   });
 });
 describe('through a restart', () => {

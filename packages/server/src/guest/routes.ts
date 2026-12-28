@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { Router, type Request, type Response } from 'express';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -35,9 +37,20 @@ import {
 import {
   userForToken,
   contextFromCredentials,
+  requestOrigin,
   type TokenUser,
 } from '../routes/jellyfin/context.js';
 import { jellyfinCors } from '../routes/jellyfin/cors.js';
+import { sized } from '../routes/jellyfin/image-size.js';
+import { staticRateLimiter } from '../middlewares/ratelimit.js';
+import {
+  oembedOf,
+  previewOf,
+  withPreview,
+  type LinkPreview,
+  type PreviewedLink,
+  type PreviewItem,
+} from './preview.js';
 import { locate, ensureMemo } from '../routes/jellyfin/playback.js';
 import { itemFromDescriptor } from '../routes/jellyfin/items.js';
 import { guestPartyState } from '../party/relay.js';
@@ -97,6 +110,8 @@ interface SavedShare {
    */
   link?: boolean;
   createdAt?: number;
+  /** What the link's address shows where it's posted. */
+  preview?: LinkPreview;
 }
 /** A share as this process holds it: unsealed, with what it resolved and opened here. */
 interface Binding {
@@ -783,27 +798,39 @@ async function linkOwner(req: Request) {
   if (!user) fail(401, 'Sign in to share a link');
   return { user, token };
 }
-/** A title as a link names it: an episode with its show and number. */
-async function titleOf(loc: Located | undefined): Promise<string | undefined> {
-  if (!loc) return undefined;
+interface LinkItem extends PreviewItem {
+  Name?: string;
+  SeriesName?: string;
+  ParentIndexNumber?: number;
+  IndexNumber?: number;
+}
+/** The owner's item for a link's title; none where it can't be built. */
+async function linkItem(loc: Located | undefined): Promise<LinkItem | null> {
+  if (!loc) return null;
   try {
-    const item = (await itemFromDescriptor(loc.ctx, loc.descriptor)) as {
-      Name?: string;
-      SeriesName?: string;
-      ParentIndexNumber?: number;
-      IndexNumber?: number;
-    } | null;
-    if (!item?.Name) return undefined;
-    if (!item.SeriesName) return item.Name;
-    const number =
-      item.ParentIndexNumber != null && item.IndexNumber != null
-        ? ` S${String(item.ParentIndexNumber).padStart(2, '0')}E${String(item.IndexNumber).padStart(2, '0')}`
-        : '';
-    return `${item.SeriesName}${number} · ${item.Name}`;
+    return (await itemFromDescriptor(
+      loc.ctx,
+      loc.descriptor
+    )) as LinkItem | null;
   } catch {
-    return undefined;
+    return null;
   }
 }
+/** A title as a link names it: an episode with its show and number. */
+function titleOf(item: LinkItem | null): string | undefined {
+  if (!item?.Name) return undefined;
+  if (!item.SeriesName) return item.Name;
+  const number =
+    item.ParentIndexNumber != null && item.IndexNumber != null
+      ? ` S${String(item.ParentIndexNumber).padStart(2, '0')}E${String(item.IndexNumber).padStart(2, '0')}`
+      : '';
+  return `${item.SeriesName}${number} · ${item.Name}`;
+}
+/**
+ * A link's page. The id is in the path, for the preview; the secret goes after a `#`, which
+ * browsers and chat apps never send. Apps older than the path make `/watch#link=…` themselves.
+ */
+const linkPath = (id: string) => `/watch/${id}`;
 /**
  * Makes a share link to a title, in the version the user plays: whoever has the link plays it on
  * their own, without an account, until the user revokes it. The version is kept by its file, so
@@ -825,7 +852,8 @@ router.post('/links', async (req, res) => {
   );
   const id = randomBytes(16).toString('base64url');
   const secret = randomSecret();
-  const title = (await titleOf(loc)) ?? record.filename ?? 'Video';
+  const item = await linkItem(loc);
+  const title = titleOf(item) ?? record.filename ?? 'Video';
   const now = Date.now();
   const saved: SavedShare = {
     owner: user.uuid,
@@ -840,11 +868,13 @@ router.post('/links', async (req, res) => {
     secret: seal(secret),
     ownerToken: seal(token),
     revisions: {},
+    preview: item ? previewOf(item, seal) : undefined,
   };
   if ((await shareStore.create(id, () => saved, 0)) !== 'ok')
     fail(503, 'The link could not be kept; try again');
   res.json({
     id,
+    path: linkPath(id),
     secret,
     title,
     createdAt: now,
@@ -862,6 +892,7 @@ router.get('/links', async (req, res) => {
     if (!saved?.link || saved.owner !== user.uuid || !secret) continue;
     links.push({
       id,
+      path: linkPath(id),
       secret,
       title: saved.entries[0]?.title ?? '',
       createdAt: saved.createdAt ?? 0,
@@ -1617,6 +1648,107 @@ export function sweepShares(): void {
       .catch(() => {});
   }
 }
+/** This server's public address, which a preview's addresses start with. */
+const publicOrigin = (req: Request) =>
+  (config.bootstrap.baseUrl ?? requestOrigin(req)).replace(/\/+$/, '');
+/** A live link, for its preview: anyone with its id reads this, so nothing here plays it. */
+async function previewedLink(req: Request): Promise<PreviewedLink | null> {
+  const id = key.safeParse(req.params.link);
+  if (!id.success || !enabled()) return null;
+  const saved = await shareStore.get(id.data);
+  if (!saved?.link || saved.keyId !== keyId() || saved.expiresAt <= Date.now())
+    return null;
+  return {
+    url: `${publicOrigin(req)}${linkPath(id.data)}`,
+    title: saved.entries[0]?.title ?? 'Video',
+    preview: saved.preview ?? {},
+  };
+}
+/** Not SVG, which can carry a script and would be served from this server's address. */
+const PREVIEW_IMAGE = /^image\/(jpeg|png|webp|gif|avif)\b/i;
+/** A chat app gives a preview 10 s in all, its picture included. */
+const PREVIEW_IMAGE_TIMEOUT_MS = 8000;
+/** Reads a link's artwork here, as a redirect would show where it is. */
+async function readArtwork(
+  address: string
+): Promise<{ type: string; data: Buffer } | null> {
+  const signal = AbortSignal.timeout(PREVIEW_IMAGE_TIMEOUT_MS);
+  let url = new URL(sized(address, 1280));
+  for (let hops = 0; hops <= 3; hops++) {
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    assertPublic(url);
+    const { statusCode, headers, body } = await request(url, {
+      dispatcher: guarded,
+      signal,
+    });
+    const type = String(headers['content-type'] ?? '');
+    if (statusCode !== 200 || !PREVIEW_IMAGE.test(type)) {
+      await body.dump().catch(() => {});
+      if (statusCode < 300 || statusCode >= 400 || !headers.location)
+        return null;
+      url = new URL(String(headers.location), url);
+      continue;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of body as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      // Leaving the loop closes the body.
+      if (size > config.jellyfin.imageMaxRelayBytes) return null;
+      chunks.push(chunk);
+    }
+    return { type, data: Buffer.concat(chunks) };
+  }
+  return null;
+}
+/**
+ * The guest page, at `/watch` for a party's guests and `/watch/<id>` for a share link, whose head
+ * and oEmbed describe the title to the chat apps it's posted in.
+ */
+export function createWatchRouter(webRoot: string): Router {
+  const watch: Router = Router();
+  watch.use(staticRateLimiter, (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('X-Content-Type-Options', 'nosniff');
+    next();
+  });
+  watch.get(['/', '/:link'], async (req, res) => {
+    const html = await readFile(path.join(webRoot, 'index.html'), 'utf8').catch(
+      () => null
+    );
+    if (html === null)
+      return void res.status(404).send('The web app is not built');
+    const link = await previewedLink(req).catch((error) => {
+      // The page still opens without its preview.
+      logger.warn({ cause: errorCause(error) }, 'share link preview failed');
+      return null;
+    });
+    res.type('html').send(withPreview(html, serverName(), link));
+  });
+  watch.get('/:link/oembed', async (req, res) => {
+    const link = await previewedLink(req);
+    if (!link) return void res.status(404).json({ error: 'No such link' });
+    res.json(oembedOf(link, serverName(), publicOrigin(req)));
+  });
+  watch.get('/:link/image', async (req, res) => {
+    const sealed = (await previewedLink(req))?.preview.image;
+    const address = sealed && unseal(sealed);
+    const image =
+      address &&
+      (await readArtwork(address).catch((error) => {
+        logger.warn({ cause: errorCause(error) }, 'share link artwork failed');
+        return null;
+      }));
+    if (!image) return void res.status(404).end();
+    res
+      .set('Cache-Control', 'public, max-age=3600')
+      .type(image.type)
+      .send(image.data);
+  });
+  return watch;
+}
+const serverName = () => config.branding.addonName || 'AIOStreams';
 const sweep = setInterval(sweepShares, 30000);
 sweep.unref();
 export default router;

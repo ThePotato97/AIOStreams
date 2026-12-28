@@ -7,6 +7,8 @@ import { GuestApi } from './api';
 
 export interface ShareLink {
   id: string;
+  /** Its page on the server, which previews it where it's posted; none from an older server. */
+  path?: string;
   secret: string;
   title: string;
   createdAt: number;
@@ -18,8 +20,13 @@ export interface ShareLink {
 const linksApi = (root: string, token: string) =>
   new GuestApi(`${root}/party/guest`, token);
 
-/** The address that plays a link: the server's guest page, the link and its secret in the hash. */
-export function linkUrl(root: string, link: Pick<ShareLink, 'id' | 'secret'>) {
+/** The address that plays a link: its page, and its secret in the hash, which no server is sent. */
+export function linkUrl(
+  root: string,
+  link: Pick<ShareLink, 'id' | 'path' | 'secret'>
+) {
+  if (link.path)
+    return `${root}${link.path}#${new URLSearchParams({ secret: link.secret })}`;
   const hash = new URLSearchParams({ link: link.id, secret: link.secret });
   return `${root}/watch#${hash}`;
 }

@@ -10,6 +10,7 @@ import { PlayerPage } from '@/app/player/page';
 import { GuestApi, guestBase, type GuestCurrent } from '@/lib/guest/api';
 import { GuestJellyfinClient, GUEST_USER_ID } from '@/lib/guest/guest-client';
 import { openLink } from '@/lib/guest/links';
+import { linkInPath } from '@/lib/guest/watch-path';
 import { guestPrefs } from '@/lib/guest/track-memory';
 import { GuestSessionProvider } from '@/lib/jellyfin/session';
 import { NO_SERVER_INFO, ServerInfoProvider } from '@/lib/jellyfin/server-info';
@@ -19,7 +20,10 @@ import { setNavigator } from '@/lib/paths';
 /** The share link in the page's address, read as the page opens (the player replaces the hash). */
 const opened = (() => {
   const hash = new URLSearchParams(window.location.hash.slice(1));
-  return { link: hash.get('link') ?? '', secret: hash.get('secret') ?? '' };
+  return {
+    link: linkInPath(window.location.pathname) ?? hash.get('link') ?? '',
+    secret: hash.get('secret') ?? '',
+  };
 })();
 /** Whether the page was opened from a share link rather than a party's invitation. */
 export const openedFromLink = () => !!opened.link;
@@ -57,7 +61,7 @@ const Message = ({ children }: { children: React.ReactNode }) => (
 );
 
 /**
- * A share link's page, at `/watch#link=…&secret=…`: whoever has it plays the title on the app's own
+ * A share link's page, at `/watch/<id>#secret=…` (`/watch#link=…&secret=…` before): whoever has it plays the title on the app's own
  * player, on their own and without an account, reading the owner's file directly.
  */
 export function LinkPage() {
@@ -65,14 +69,15 @@ export function LinkPage() {
   const [error, setError] = React.useState('');
   const open = React.useCallback(async (fresh: boolean) => {
     try {
-      if (
-        !/^[A-Za-z0-9_-]{22}$/.test(opened.link) ||
-        !/^[A-Za-z0-9_-]{43}$/.test(opened.secret)
-      )
-        throw Error(t`This link is incomplete`);
-      const token =
-        (!fresh && keptSession()) ||
-        (await openLink(guestBase(), opened.link, opened.secret));
+      let token = fresh ? null : keptSession();
+      if (!token) {
+        if (
+          !/^[A-Za-z0-9_-]{22}$/.test(opened.link) ||
+          !/^[A-Za-z0-9_-]{43}$/.test(opened.secret)
+        )
+          throw Error(t`This link is incomplete`);
+        token = await openLink(guestBase(), opened.link, opened.secret);
+      }
       keepSession(token);
       setApi(new GuestApi(guestBase(), token));
     } catch (e) {

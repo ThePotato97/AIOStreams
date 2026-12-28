@@ -1,4 +1,5 @@
 import { GuestPage } from '@/app/guest/page';
+import { isWatchPath } from '@/lib/guest/watch-path';
 import React from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { RouterProvider } from '@tanstack/react-router';
@@ -91,7 +92,7 @@ export default function JellyfinWebApp() {
           <InputSetup router={webRouter} />
           {shellHost() && <ShellSetup />}
           {currentHost().window && <WindowControls />}
-          {!__STANDALONE__ && /\/watch\/?$/.test(window.location.pathname) ? (
+          {!__STANDALONE__ && isWatchPath(window.location.pathname) ? (
             <GuestPage />
           ) : __STANDALONE__ ? (
             <Standalone />
