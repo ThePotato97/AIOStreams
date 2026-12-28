@@ -77,6 +77,8 @@ export function previewOf(
 export interface PreviewedLink {
   /** Its page's public address, without its secret. */
   url: string;
+  /** What opens it, its secret included, for the card; none where the server doesn't have it all. */
+  open?: string;
   title: string;
   /** An invitation to the party playing the title. */
   party?: boolean;
@@ -96,6 +98,9 @@ const escapeMarkdown = (text: string) =>
   text.replace(/\s+/g, ' ').replace(/[\\*_~`|<>[\]()#:@-]/g, '\\$&');
 
 /** Discord's component types. */
+const ROW = 1;
+const BUTTON = 2;
+const LINK_STYLE = 5;
 const SECTION = 9;
 const TEXT = 10;
 const THUMBNAIL = 11;
@@ -105,8 +110,9 @@ const CONTAINER = 17;
 const MAX_CARD_BYTES = 3000;
 
 /**
- * The link's card in Discord: the poster beside the text, the artwork under it. It has no button,
- * which would need the link's secret.
+ * The link's card in Discord: the poster beside the text, the artwork under it, and a button. A
+ * card opens only what it names itself, so its button and title carry the link's secret: whoever has
+ * the address before the `#` can read it here.
  */
 function cardOf(server: string, link: PreviewedLink): string | null {
   const { overview, facts, image, wide, poster } = link.preview;
@@ -114,7 +120,9 @@ function cardOf(server: string, link: PreviewedLink): string | null {
     type: TEXT,
     content: [
       `-# ${escapeMarkdown(link.party ? `${server} · Watch party` : server)}`,
-      `## ${escapeMarkdown(link.title)}`,
+      link.open
+        ? `## [${escapeMarkdown(link.title)}](${link.open})`
+        : `## ${escapeMarkdown(link.title)}`,
       facts && `**${escapeMarkdown(facts)}**`,
       overview && escapeMarkdown(overview),
     ]
@@ -137,6 +145,21 @@ function cardOf(server: string, link: PreviewedLink): string | null {
             }
           : text,
         ...(image && wide ? [{ type: GALLERY, items: [media('image')] }] : []),
+        ...(link.open
+          ? [
+              {
+                type: ROW,
+                components: [
+                  {
+                    type: BUTTON,
+                    style: LINK_STYLE,
+                    label: link.party ? 'Join party' : 'Watch',
+                    url: link.open,
+                  },
+                ],
+              },
+            ]
+          : []),
       ],
     },
     // It sits in a script element, which a title could close.
@@ -162,7 +185,7 @@ export function withPreview(
       link ? link.preview.overview : 'Open this link to watch.',
     ],
   ];
-  // No og:url: it would lack the secret, which the server never sees, and wouldn't play.
+  // No og:url: without the secret it wouldn't play, and only the card needs to carry that.
   if (link?.preview.image)
     meta.push(
       ['property', 'og:image', pictureUrl(link, 'image')],

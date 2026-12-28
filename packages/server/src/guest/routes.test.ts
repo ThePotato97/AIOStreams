@@ -1220,6 +1220,9 @@ describe('share links', () => {
     expect(listed.links.map((l) => l.id)).not.toContain(link.id);
   });
 });
+/** The page without the card Discord reads from it. */
+const withoutCard = (html: string) =>
+  html.replace(/<script id="discord:component-embed".*?<\/script>/, '');
 describe('a version past the version limit', () => {
   const PAST = { msid: 'past', filename: 'far.mkv', path: '/ranged/file' };
   const share = (sourceId: string) =>
@@ -1271,7 +1274,7 @@ describe("a share link's preview", () => {
   const page = (path: string) =>
     originalFetch(`${new URL(base).origin}${path}`, { redirect: 'manual' });
 
-  it('describes the title in the page, without what plays it', async () => {
+  it("describes the title in the page, with what plays it only in Discord's card", async () => {
     const art = `${fixture.upstream}/art/ok?api_key=owners-key`;
     const link = await make({ ...FILM, BackdropImageTags: [art] });
     expect(link.path).toBe(`/watch/${link.id}`);
@@ -1291,7 +1294,7 @@ describe("a share link's preview", () => {
     expect(html).toContain(
       `type="application/json+oembed" href="${at}/oembed"`
     );
-    expect(html).not.toContain(link.secret);
+    expect(withoutCard(html)).not.toContain(link.secret);
     expect(html).not.toContain('owners-key');
     // Sealed where it's kept, too.
     await shared.backend.flush();
@@ -1341,8 +1344,8 @@ describe("a share link's preview", () => {
     });
     const html = await (await page(link.path)).text();
     expect(html).not.toContain('owners-key');
-    expect(html).not.toContain(link.secret);
     const at = `${fixture.upstream}${link.path}`;
+    const open = `${at}#secret=${link.secret}`;
     expect(cardIn(html)).toEqual({
       type: 17,
       components: [
@@ -1352,12 +1355,18 @@ describe("a share link's preview", () => {
             {
               type: 10,
               content:
-                '-# My \\<Server\\>\n## A \\</script\\> \\*film\\*\n**2024 · 2h 46m**\nShort.',
+                '-# My \\<Server\\>\n## [A \\</script\\> \\*film\\*](' +
+                open +
+                ')\n**2024 · 2h 46m**\nShort.',
             },
           ],
           accessory: { type: 11, media: { url: `${at}/poster` } },
         },
         { type: 12, items: [{ media: { url: `${at}/image` } }] },
+        {
+          type: 1,
+          components: [{ type: 2, style: 5, label: 'Watch', url: open }],
+        },
       ],
     });
     expect(await (await page(`${link.path}/poster`)).text()).toBe('a picture');
@@ -1365,7 +1374,7 @@ describe("a share link's preview", () => {
   it('lays out a card without pictures', async () => {
     const link = await make(FILM);
     const { components } = cardIn(await (await page(link.path)).text());
-    expect(components.map((c: { type: number }) => c.type)).toEqual([10]);
+    expect(components.map((c: { type: number }) => c.type)).toEqual([10, 1]);
     expect((await page(`${link.path}/poster`)).status).toBe(404);
   });
   it.each(['svg', 'huge', 'gone'])('sends no %s artwork', async (kind) => {
@@ -1420,6 +1429,7 @@ describe("a party invitation's preview", () => {
     expect(html).toContain('Watch party\\n## Episode\\n');
     const image = /property="og:image" content="([^"]+)"/.exec(html)?.[1];
     expect(image).toMatch(/\/image\?v=[0-9a-f]{8}$/);
+    // Without the party's code, which an older app doesn't send, nothing opens from the card.
     expect(html).not.toContain(secret);
     expect(html).not.toContain('owners-key');
     const picture = await page(`${at()}/image?v=1`);
@@ -1428,6 +1438,25 @@ describe("a party invitation's preview", () => {
       title: 'Watch party: Episode',
       author_name: '2024 · 2h 46m',
     });
+  });
+  it("opens from the card once the host's app sends the party's code", async () => {
+    fixture.hostItem = FILM;
+    const secret = await invitation();
+    const code = 'ABCDEFGH12';
+    expect(
+      (await api('/host', 'host-token', { ...proof(), code })).status
+    ).toBe(200);
+    const html = await (await page(at())).text();
+    const open = `${fixture.upstream}${at()}#code=${code}&secret=${secret}`;
+    expect(html).toContain(`"label":"Join party","url":"${open}"`);
+    expect(html).toContain(`## [Episode](${open})`);
+    expect(withoutCard(html)).not.toContain(code);
+    expect(withoutCard(html)).not.toContain(secret);
+    // Kept sealed.
+    await shared.backend.flush();
+    expect(
+      JSON.stringify(await shared.db.query('SELECT * FROM fork_shared_records'))
+    ).not.toContain(code);
   });
   it('names only the party before the host shares a title', async () => {
     await api('/host', 'host-token', proof());

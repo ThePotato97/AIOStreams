@@ -144,7 +144,7 @@ export function GuestInvite() {
       const result = await api.request<{
         path?: string;
         secret: string;
-      }>('/host', proof);
+      }>('/host', { ...proof, code: state.invite.code });
       // The server may have restarted with an empty binding even when this
       // party still looks active here; an extra publish is harmless.
       binding++;

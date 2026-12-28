@@ -67,6 +67,13 @@ const hostSchema = z.object({
   seat: key,
   ticket: z.string().max(100),
 });
+/** The party's code opens its invitation from a chat app's card; none from an older app. */
+const inviteSchema = hostSchema.extend({
+  code: z
+    .string()
+    .regex(/^[0-9A-Z]{10}$/)
+    .optional(),
+});
 const publishSchema = hostSchema.extend({
   entries: z
     .array(
@@ -113,6 +120,8 @@ interface SavedShare {
   createdAt?: number;
   /** What the link's address shows where it's posted. */
   preview?: LinkPreview;
+  /** The party's code, sealed: what its invitation's card needs beside the secret. */
+  code?: string;
 }
 /** A share as this process holds it: unsealed, with what it resolved and opened here. */
 interface Binding {
@@ -134,6 +143,7 @@ interface Binding {
   link?: boolean;
   /** What the invitation's address shows of each title, by its item. */
   previews?: Map<string, Promise<LinkPreview>>;
+  code?: string;
 }
 interface Source {
   handle: string;
@@ -250,6 +260,7 @@ async function loadBinding(party: string): Promise<Binding | undefined> {
     revisions: saved.revisions,
     readAt: Date.now(),
     link: saved.link,
+    code: (saved.code && unseal(saved.code)) || undefined,
   });
   bindings.set(party, binding);
   return binding;
@@ -720,7 +731,7 @@ router.use(
 router.get('/available', (_req, res) => res.json({ enabled: enabled() }));
 router.post('/host', async (req, res) => {
   if (!enabled()) fail(503, 'Guest streaming is not enabled on this server');
-  const body = hostSchema.parse(req.body);
+  const body = inviteSchema.parse(req.body);
   const { party, token } = await host(req, body);
   let binding = await loadBinding(body.party);
   if (!binding) {
@@ -745,6 +756,12 @@ router.post('/host', async (req, res) => {
   }
   if (binding.owner !== party.host)
     fail(403, 'Only the original sharing host may manage this invitation');
+  if (body.code && body.code !== binding.code) {
+    const code = seal(body.code);
+    await updateShare(body.party, (s) => {
+      s.code = code;
+    });
+  }
   res.json({
     path: linkPath(body.party),
     secret: binding.secret,
@@ -852,7 +869,7 @@ function titleOf(item: LinkItem | null): string | undefined {
 }
 /**
  * A link's or a party invitation's page. The id is in the path, for the preview; the secret goes after a `#`, which
- * browsers and chat apps never send. Apps older than the path make `/watch#link=…` or
+ * browsers and chat apps never send; the page gives it to Discord's card (`cardOf`). Apps older than the path make `/watch#link=…` or
  * `/watch#code=…` themselves.
  */
 const linkPath = (id: string) => `/watch/${id}`;
@@ -1676,7 +1693,10 @@ export function sweepShares(): void {
 /** This server's public address, which a preview's addresses start with. */
 const publicOrigin = (req: Request) =>
   (config.bootstrap.baseUrl ?? requestOrigin(req)).replace(/\/+$/, '');
-/** A live link, for its preview: anyone with its id reads this, so nothing here plays it. */
+/** What a page's address needs after the `#` to open, as the apps write it. */
+const opens = (url: string, hash: Record<string, string>) =>
+  `${url}#${new URLSearchParams(hash)}`;
+/** A live link, for its preview, which anyone with its id reads. */
 async function previewedLink(req: Request): Promise<PreviewedLink | null> {
   const id = key.safeParse(req.params.link);
   if (!id.success || !enabled()) return null;
@@ -1684,8 +1704,11 @@ async function previewedLink(req: Request): Promise<PreviewedLink | null> {
   if (!saved || saved.keyId !== keyId() || saved.expiresAt <= Date.now())
     return null;
   if (!saved.link) return previewedParty(req, id.data);
+  const url = `${publicOrigin(req)}${linkPath(id.data)}`;
+  const secret = unseal(saved.secret);
   return {
-    url: `${publicOrigin(req)}${linkPath(id.data)}`,
+    url,
+    open: secret ? opens(url, { secret }) : undefined,
     title: saved.entries[0]?.title ?? 'Video',
     preview: saved.preview ?? {},
   };
@@ -1703,15 +1726,20 @@ async function previewedParty(
   ]);
   if (!binding || !party || !(await ownerSignedIn(binding))) return null;
   const url = `${publicOrigin(req)}${linkPath(id)}`;
+  const open = binding.code
+    ? opens(url, { code: binding.code, secret: binding.secret })
+    : undefined;
   const entry = party.playing && binding.entries.get(party.playing.ref);
   if (!entry)
     return {
       url,
+      open,
       title: 'Watch party',
       preview: { overview: 'Open this link to join.' },
     };
   return {
     url,
+    open,
     title: entry.title,
     party: true,
     preview: await Promise.race([
