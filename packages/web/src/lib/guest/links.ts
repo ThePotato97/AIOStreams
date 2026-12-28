@@ -31,6 +31,14 @@ export function linkUrl(
   return `${root}/watch#${hash}`;
 }
 
+/** The address that joins a party as a guest: its code and secret are in the hash too. */
+export const partyUrl = (
+  root: string,
+  /** No `path` from an older server. */
+  invite: { path?: string; code: string; secret: string }
+) =>
+  `${root}${invite.path ?? '/watch'}#${new URLSearchParams({ code: invite.code, secret: invite.secret })}`;
+
 export function createLink(
   root: string,
   token: string,

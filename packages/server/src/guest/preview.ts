@@ -70,6 +70,8 @@ export interface PreviewedLink {
   url: string;
   title: string;
   preview: LinkPreview;
+  /** Tells its artwork's address from the one before, where the title can change. */
+  imageVersion?: string;
 }
 
 const escapeHtml = (text: string) =>
@@ -93,7 +95,11 @@ export function withPreview(
   // No og:url: it would lack the secret, which the server never sees, and wouldn't play.
   if (link?.preview.image)
     meta.push(
-      ['property', 'og:image', `${link.url}/image`],
+      [
+        'property',
+        'og:image',
+        `${link.url}/image${link.imageVersion ? `?v=${link.imageVersion}` : ''}`,
+      ],
       ['property', 'og:image:alt', link.title],
       [
         'name',

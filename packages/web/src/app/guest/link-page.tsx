@@ -10,7 +10,7 @@ import { PlayerPage } from '@/app/player/page';
 import { GuestApi, guestBase, type GuestCurrent } from '@/lib/guest/api';
 import { GuestJellyfinClient, GUEST_USER_ID } from '@/lib/guest/guest-client';
 import { openLink } from '@/lib/guest/links';
-import { linkInPath } from '@/lib/guest/watch-path';
+import { linkInAddress } from '@/lib/guest/watch-path';
 import { guestPrefs } from '@/lib/guest/track-memory';
 import { GuestSessionProvider } from '@/lib/jellyfin/session';
 import { NO_SERVER_INFO, ServerInfoProvider } from '@/lib/jellyfin/server-info';
@@ -21,7 +21,7 @@ import { setNavigator } from '@/lib/paths';
 const opened = (() => {
   const hash = new URLSearchParams(window.location.hash.slice(1));
   return {
-    link: linkInPath(window.location.pathname) ?? hash.get('link') ?? '',
+    link: linkInAddress(window.location.pathname, hash) ?? '',
     secret: hash.get('secret') ?? '',
   };
 })();

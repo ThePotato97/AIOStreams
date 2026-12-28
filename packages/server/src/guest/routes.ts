@@ -20,6 +20,7 @@ import {
   type GuestFile,
   type MediaSourceRecord,
   type PlaybackMemo,
+  allSourcesOf,
   isMemoFresh,
   openNativeUsenetStream,
   decodeEngineStream,
@@ -131,6 +132,8 @@ interface Binding {
   /** When this process last read it from the store. */
   readAt: number;
   link?: boolean;
+  /** What the invitation's address shows of each title, by its item. */
+  previews?: Map<string, Promise<LinkPreview>>;
 }
 interface Source {
   handle: string;
@@ -394,23 +397,14 @@ function linkParty(binding: Binding) {
 }
 /** The one title a share link plays, as a party's playlist item. */
 const LINK_ITEM = 'link';
-/**
- * The source a configuration plays for an item: the selected one by id or
- * filename, else one of the same release group, else the first playable.
- * Fetched by this server, not from the viewer's public IP.
- */
-async function lookupRecord(
+/** An item as a user's configuration has it, looked up by this server. */
+async function locateFor(
   req: Request,
   user: TokenUser,
-  entry: { itemId: string; sourceId?: string; filename?: string },
-  bingeGroup?: string,
+  itemId: string,
   // Guest lookups keep their own cache; a user's own playback shares theirs.
-  scope: 'guest' | 'own' = 'guest',
-  /** The item as the configuration has it, once found. */
-  onLocated?: (loc: Located) => void,
-  /** A list made now, not the one kept (whose credentials may have expired). */
-  fresh = false
-): Promise<MediaSourceRecord> {
+  scope: 'guest' | 'own'
+): Promise<Located | null> {
   // Sources are fetched by this server, not from the guest's public IP.
   const guestIp = req.userIp;
   let ctx;
@@ -433,41 +427,67 @@ async function lookupRecord(
   }
   const old = req.jf;
   req.jf = ctx;
-  let loc;
   try {
-    loc = await locate(req, entry.itemId);
+    return await locate(req, itemId);
   } finally {
     req.jf = old;
   }
+}
+/**
+ * The source a configuration plays for an item: the selected one by id or
+ * filename, else one of the same release group, else the first playable.
+ * Fetched by this server, not from the viewer's public IP.
+ */
+async function lookupRecord(
+  req: Request,
+  user: TokenUser,
+  entry: { itemId: string; sourceId?: string; filename?: string },
+  bingeGroup?: string,
+  scope: 'guest' | 'own' = 'guest',
+  /** The item as the configuration has it, once found. */
+  onLocated?: (loc: Located) => void,
+  /** A list made now, not the one kept (whose credentials may have expired). */
+  fresh = false
+): Promise<MediaSourceRecord> {
+  const loc = await locateFor(req, user, entry.itemId, scope);
   if (loc) onLocated?.(loc);
   // A named version keeps the list it was picked from, as the rest of the server's playback
   // does: its link plays as long as that list is kept, and a list run again may not have it
   // (an addon that timed out, results in another order). Only a version missing from it, or
   // no choice at all, runs the addons again.
-  const find = (memo: PlaybackMemo | null) => {
-    const playable = memo?.sources.filter(
-      (s) => !s.notice && s.needs !== 'youtube'
-    );
-    const named =
-      playable?.find((s) => s.msid === entry.sourceId) ??
-      playable?.find((s) => entry.filename && s.filename === entry.filename);
-    return { playable, named };
+  // The app lists versions past the version limit too, which a list keeps only for a while.
+  const all = !!(entry.sourceId || entry.filename);
+  const find = async (memo: PlaybackMemo | null) => {
+    const playableOf = (sources: MediaSourceRecord[] | undefined | null) =>
+      sources?.filter((s) => !s.notice && s.needs !== 'youtube');
+    const namedIn = (sources: MediaSourceRecord[] | undefined) =>
+      sources?.find((s) => s.msid === entry.sourceId) ??
+      sources?.find((s) => entry.filename && s.filename === entry.filename);
+    const playable = playableOf(memo?.sources);
+    const named = namedIn(playable);
+    if (named || !all || !memo?.more) return { playable, named, cut: false };
+    const every = playableOf(await allSourcesOf(memo));
+    return { playable, named: namedIn(every), cut: !every };
   };
-  let kept: PlaybackMemo | null = null;
-  let found: ReturnType<typeof find> | undefined;
-  if (fresh)
-    found = find(loc ? await ensureMemo(loc, { current: true }) : null);
-  else if (entry.sourceId && loc) {
-    kept = await ensureMemo(loc);
-    found = find(kept);
-  }
+  const kept =
+    !fresh && entry.sourceId && loc ? await ensureMemo(loc, { all }) : null;
+  let found = kept && (await find(kept));
   // Run again only for a list that has versions, not this one, and is past its reuse window:
   // an empty list was just run again, and a fresh one would come back the same.
   if (
     !found ||
-    (!found.named && found.playable?.length && kept && !isMemoFresh(kept))
+    (!found.named &&
+      !found.cut &&
+      found.playable?.length &&
+      kept &&
+      !isMemoFresh(kept))
   )
-    found = find(loc ? await ensureMemo(loc, { current: true }) : null);
+    found = await find(
+      loc ? await ensureMemo(loc, { current: true, all }) : null
+    );
+  // A list whose versions past the limit are gone can't say whether it had this one.
+  if (loc && !found.named && found.cut)
+    found = await find(await ensureMemo(loc, { force: true, all }));
   const { playable, named } = found;
   const record =
     named ??
@@ -725,7 +745,11 @@ router.post('/host', async (req, res) => {
   }
   if (binding.owner !== party.host)
     fail(403, 'Only the original sharing host may manage this invitation');
-  res.json({ secret: binding.secret, expiresAt: binding.expiresAt });
+  res.json({
+    path: linkPath(body.party),
+    secret: binding.secret,
+    expiresAt: binding.expiresAt,
+  });
 });
 router.post('/publish', async (req, res) => {
   const body = publishSchema.parse(req.body);
@@ -827,8 +851,9 @@ function titleOf(item: LinkItem | null): string | undefined {
   return `${item.SeriesName}${number} · ${item.Name}`;
 }
 /**
- * A link's page. The id is in the path, for the preview; the secret goes after a `#`, which
- * browsers and chat apps never send. Apps older than the path make `/watch#link=…` themselves.
+ * A link's or a party invitation's page. The id is in the path, for the preview; the secret goes after a `#`, which
+ * browsers and chat apps never send. Apps older than the path make `/watch#link=…` or
+ * `/watch#code=…` themselves.
  */
 const linkPath = (id: string) => `/watch/${id}`;
 /**
@@ -1656,13 +1681,74 @@ async function previewedLink(req: Request): Promise<PreviewedLink | null> {
   const id = key.safeParse(req.params.link);
   if (!id.success || !enabled()) return null;
   const saved = await shareStore.get(id.data);
-  if (!saved?.link || saved.keyId !== keyId() || saved.expiresAt <= Date.now())
+  if (!saved || saved.keyId !== keyId() || saved.expiresAt <= Date.now())
     return null;
+  if (!saved.link) return previewedParty(req, id.data);
   return {
     url: `${publicOrigin(req)}${linkPath(id.data)}`,
     title: saved.entries[0]?.title ?? 'Video',
     preview: saved.preview ?? {},
   };
+}
+/** How long an invitation's page waits for its title's details before it shows only the title. */
+const PREVIEW_ITEM_TIMEOUT_MS = 4000;
+/** A party's invitation, for its preview: the title the party plays now, once the host shares it. */
+async function previewedParty(
+  req: Request,
+  id: string
+): Promise<PreviewedLink | null> {
+  const [binding, party] = await Promise.all([
+    loadBinding(id),
+    guestPartyState(id),
+  ]);
+  if (!binding || !party || !(await ownerSignedIn(binding))) return null;
+  const url = `${publicOrigin(req)}${linkPath(id)}`;
+  const entry = party.playing && binding.entries.get(party.playing.ref);
+  if (!entry)
+    return {
+      url,
+      title: 'Watch party',
+      preview: { overview: 'Open this link to join.' },
+    };
+  return {
+    url,
+    title: `Watch party: ${entry.title}`,
+    preview: await Promise.race([
+      partyPreview(req, binding, entry.itemId),
+      new Promise<LinkPreview>((resolve) =>
+        setTimeout(resolve, PREVIEW_ITEM_TIMEOUT_MS, {}).unref()
+      ),
+    ]),
+    // A chat app keeps a picture by its address, and the party's title changes.
+    imageVersion: digest(entry.itemId).slice(0, 8),
+  };
+}
+/** What an invitation shows of a title: looked up once per title, as anyone with the address asks. */
+function partyPreview(
+  req: Request,
+  binding: Binding,
+  itemId: string
+): Promise<LinkPreview> {
+  const previews = (binding.previews ??= new Map());
+  const kept = previews.get(itemId);
+  if (kept) return kept;
+  const made = (async () => {
+    const user = await userForToken(binding.ownerToken);
+    const loc = user && (await locateFor(req, user, itemId, 'guest'));
+    const item = await linkItem(loc ?? undefined);
+    if (!item) throw new Error('The title was not found');
+    return previewOf(item, seal);
+  })().catch((error): LinkPreview => {
+    logger.warn(
+      { party: binding.party, cause: errorCause(error) },
+      'party invitation preview unavailable'
+    );
+    // Asked again after a while, not by every request.
+    setTimeout(() => previews.delete(itemId), 30_000).unref();
+    return {};
+  });
+  previews.set(itemId, made);
+  return made;
 }
 /** Not SVG, which can carry a script and would be served from this server's address. */
 const PREVIEW_IMAGE = /^image\/(jpeg|png|webp|gif|avif)\b/i;
@@ -1702,8 +1788,8 @@ async function readArtwork(
   return null;
 }
 /**
- * The guest page, at `/watch` for a party's guests and `/watch/<id>` for a share link, whose head
- * and oEmbed describe the title to the chat apps it's posted in.
+ * The guest page, at `/watch/<id>` for a share link or a party's invitation, whose head and oEmbed
+ * describe the title to the chat apps it's posted in, and at `/watch` as older apps address it.
  */
 export function createWatchRouter(webRoot: string): Router {
   const watch: Router = Router();

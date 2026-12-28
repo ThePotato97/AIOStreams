@@ -8,6 +8,7 @@ import { usePartyIdentity } from '@/lib/party/actions';
 import { playbackNow } from '@/lib/playback/session';
 import { partyItemTitle } from '@/lib/party/items';
 import { GuestApi } from './api';
+import { partyUrl } from './links';
 
 const active = new Set<string>();
 const links = new Map<string, string>();
@@ -140,12 +141,19 @@ export function GuestInvite() {
         `${state.invite.relay}/party/guest`,
         identity.token!
       );
-      const result = await api.request<{ secret: string }>('/host', proof);
+      const result = await api.request<{
+        path?: string;
+        secret: string;
+      }>('/host', proof);
       // The server may have restarted with an empty binding even when this
       // party still looks active here; an extra publish is harmless.
       binding++;
       active.add(proof.party);
-      const next = `${state.invite.relay}/watch#${new URLSearchParams({ code: state.invite.code, secret: result.secret })}`;
+      const next = partyUrl(state.invite.relay, {
+        path: result.path,
+        code: state.invite.code,
+        secret: result.secret,
+      });
       links.set(proof.party, next);
       setLink(next);
       await copyToClipboard(next, {

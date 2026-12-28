@@ -25,6 +25,9 @@ const fixture = vi.hoisted(() => ({
   memoCalls: 0,
   /** A list run again (`current`) comes back without the version picked from it. */
   rerunLoses: false,
+  /** The versions past the version limit, and whether the list kept still has them. */
+  past: [] as { msid: string; filename: string; path: string }[],
+  pastKept: false,
   logs: [] as { level: string; data: unknown; message: string }[],
   // A fake source server, so the source is read over real HTTP.
   upstream: '',
@@ -162,6 +165,20 @@ vi.mock('@aiostreams/core', async () => ({
     });
     return fixture.providerSegments;
   },
+  allSourcesOf: async (memo: { sources: unknown[] }) =>
+    fixture.pastKept
+      ? [
+          ...memo.sources,
+          ...fixture.past.map(({ msid, filename, path }) => ({
+            msid,
+            filename,
+            url: `${fixture.upstream}${path}`,
+            container: 'mkv',
+            subtitles: [],
+            extension: {},
+          })),
+        ]
+      : null,
   createLogger: () =>
     Object.fromEntries(
       ['warn', 'error', 'info', 'debug'].map((level) => [
@@ -239,10 +256,15 @@ vi.mock('../routes/jellyfin/playback.js', () => ({
           : { runtimeMs: fixture.hostRuntimeMs },
     }
   ),
-  ensureMemo: async (_loc: unknown, opts?: { current?: boolean }) => (
+  ensureMemo: async (
+    _loc: unknown,
+    opts?: { current?: boolean; force?: boolean; all?: boolean }
+  ) => (
     ++fixture.memoCalls,
+    (fixture.pastKept ||= !!(opts?.force && opts.all)),
     await fixture.memoGate,
     {
+      more: fixture.past.length || undefined,
       // the addons run again no longer return the version (one timed out, say)
       sources:
         fixture.noSources || (fixture.rerunLoses && opts?.current)
@@ -515,6 +537,8 @@ beforeEach(() => {
   fixture.memoCalls = 0;
   CURRENT_WAIT.ms = 25_000;
   fixture.rerunLoses = false;
+  fixture.past = [];
+  fixture.pastKept = false;
   fixture.logs = [];
   fixture.sourcePath = '/media/private-token';
   fixture.container = 'mkv';
@@ -1196,6 +1220,38 @@ describe('share links', () => {
     expect(listed.links.map((l) => l.id)).not.toContain(link.id);
   });
 });
+describe('a version past the version limit', () => {
+  const PAST = { msid: 'past', filename: 'far.mkv', path: '/ranged/file' };
+  const share = (sourceId: string) =>
+    api('/links', 'host-token', { itemId: 'c'.repeat(32), sourceId });
+
+  it.each([true, false])(
+    'is shared, and its link plays it (still kept: %s)',
+    async (kept) => {
+      fixture.past = [PAST];
+      fixture.pastKept = kept;
+      const made = await share('past');
+      expect(made.status).toBe(200);
+      const link = (await made.json()) as { id: string; secret: string };
+      // The list it was shared from is gone by the time someone opens it.
+      fixture.pastKept = false;
+      const opened = await api('/links/exchange', '', {
+        link: link.id,
+        secret: link.secret,
+      });
+      const { token } = (await opened.json()) as { token: string };
+      const { revision } = (await (await api('/current', token)).json()) as {
+        revision: string;
+      };
+      expect(await (await media(token, revision)).text()).toBe(RANGED);
+    }
+  );
+  it('is still refused when no list has it', async () => {
+    fixture.past = [PAST];
+    expect((await share('gone')).status).toBe(409);
+    expect(fixture.memoCalls).toBeLessThanOrEqual(2);
+  });
+});
 describe("a share link's preview", () => {
   const FILM = {
     Name: 'Tom & "Jerry" $&',
@@ -1291,6 +1347,62 @@ describe("a share link's preview", () => {
     }
     expect((await page(`${link.path}/oembed`)).status).toBe(404);
     expect((await page(`${link.path}/image`)).status).toBe(404);
+  });
+});
+describe("a party invitation's preview", () => {
+  const FILM = {
+    Name: 'Dune',
+    Overview: 'Sand.',
+    ProductionYear: 2024,
+    RunTimeTicks: 166 * 600_000_000,
+  };
+  const page = (path: string) =>
+    originalFetch(`${new URL(base).origin}${path}`, { redirect: 'manual' });
+  const at = () => `/watch/${fixture.party}`;
+
+  it('describes the title the party plays, without what joins it', async () => {
+    fixture.hostItem = {
+      ...FILM,
+      BackdropImageTags: [`${fixture.upstream}/art/ok?api_key=owners-key`],
+    };
+    const made = await api('/host', 'host-token', proof());
+    expect(((await made.json()) as { path: string }).path).toBe(at());
+    const secret = await invitation();
+    const html = await (await page(at())).text();
+    expect(html).toContain(
+      'property="og:title" content="Watch party: Episode"'
+    );
+    expect(html).toContain('property="og:description" content="Sand."');
+    const image = /property="og:image" content="([^"]+)"/.exec(html)?.[1];
+    expect(image).toMatch(/\/image\?v=[0-9a-f]{8}$/);
+    expect(html).not.toContain(secret);
+    expect(html).not.toContain('owners-key');
+    const picture = await page(`${at()}/image?v=1`);
+    expect(await picture.text()).toBe('a picture');
+    expect(await (await page(`${at()}/oembed`)).json()).toMatchObject({
+      title: 'Watch party: Episode',
+      author_name: '2024 · 2h 46m',
+    });
+  });
+  it('names only the party before the host shares a title', async () => {
+    await api('/host', 'host-token', proof());
+    const html = await (await page(at())).text();
+    expect(html).toContain('property="og:title" content="Watch party"');
+    expect(html).not.toContain('og:image');
+  });
+  it('still names the title when its details are missing', async () => {
+    fixture.hostItem = null;
+    await invitation();
+    const html = await (await page(at())).text();
+    expect(html).toContain('content="Watch party: Episode"');
+    expect(html).not.toContain('og:image');
+  });
+  it('says nothing once guest streaming is stopped', async () => {
+    fixture.hostItem = FILM;
+    await invitation();
+    await api('/disable', 'host-token', proof());
+    expect(await (await page(at())).text()).not.toContain('Watch party');
+    expect((await page(`${at()}/oembed`)).status).toBe(404);
   });
 });
 describe('through a restart', () => {
