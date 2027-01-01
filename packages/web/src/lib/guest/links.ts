@@ -44,12 +44,15 @@ export function createLink(
   token: string,
   itemId: string,
   sourceId: string | undefined,
+  /** The version's file, by which the server finds it should its id change. */
+  filename: string | undefined,
   /** How many days it lasts; 0, until it's revoked. */
   days: number
 ): Promise<ShareLink> {
   return linksApi(root, token).request<ShareLink>('/links', {
     itemId,
     sourceId,
+    filename,
     days: days || null,
   });
 }

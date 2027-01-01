@@ -110,7 +110,7 @@ export function Versions({
 }) {
   const { client, user } = useSession();
   /** Makes a share link to this version and copies it; the toast shows it should copying fail. */
-  const shareVersion = async (itemId: string, sourceId: string | undefined) => {
+  const shareVersion = async (itemId: string, source: SourceInfo) => {
     const root = relayBase(client.base) ?? client.base;
     try {
       const url = linkUrl(
@@ -119,7 +119,8 @@ export function Versions({
           root,
           client.token!,
           itemId,
-          sourceId,
+          source.Id ?? undefined,
+          source.aiostreams?.filename,
           settings.share.linkDays.read()
         )
       );
@@ -605,7 +606,7 @@ export function Versions({
                           icon: <BiShareAlt />,
                           run: () =>
                             void ifPlayable(source, () =>
-                              shareVersion(item.Id!, source.Id ?? undefined)
+                              shareVersion(item.Id!, source)
                             ),
                         },
                       ]

@@ -22,6 +22,8 @@ import {
   type PlaybackMemo,
   allSourcesOf,
   isMemoFresh,
+  resolveByClient,
+  resolveByItem,
   openNativeUsenetStream,
   decodeEngineStream,
   encryptString,
@@ -444,6 +446,33 @@ async function locateFor(
     req.jf = old;
   }
 }
+/** Whether a version can be shared at all, and is the one named: by its id, else by its file. */
+const shareable = (s: MediaSourceRecord) => !s.notice && s.needs !== 'youtube';
+const namedIn = (
+  sources: MediaSourceRecord[] | undefined | null,
+  entry: { sourceId?: string; filename?: string }
+) =>
+  sources?.find((s) => s.msid === entry.sourceId) ??
+  sources?.find((s) => entry.filename && s.filename === entry.filename);
+/**
+ * The version the user picked, from the list they picked it from: their app's own, not the
+ * guests'. Addons run again can leave it out or give the same file another id. Undefined once
+ * that list is gone.
+ */
+async function pickedRecord(
+  token: string,
+  loc: Located,
+  entry: { sourceId?: string; filename?: string }
+): Promise<MediaSourceRecord | undefined> {
+  const { uuid } = loc.ctx;
+  // The list given to this token's app, whichever variant its device turned on.
+  const pointer = await resolveByClient(token, loc.itemId);
+  if (!pointer?.scope || pointer.uuid !== uuid) return undefined;
+  const memo = await resolveByItem(uuid, pointer.scope, loc.itemId);
+  if (!memo) return undefined;
+  const sources = (await allSourcesOf(memo)) ?? memo.sources;
+  return namedIn(sources.filter(shareable), entry);
+}
 /**
  * The source a configuration plays for an item: the selected one by id or
  * filename, else one of the same release group, else the first playable.
@@ -458,7 +487,9 @@ async function lookupRecord(
   /** The item as the configuration has it, once found. */
   onLocated?: (loc: Located) => void,
   /** A list made now, not the one kept (whose credentials may have expired). */
-  fresh = false
+  fresh = false,
+  /** The host's token: their own list has the version when the guests' doesn't. */
+  ownerToken?: string
 ): Promise<MediaSourceRecord> {
   const loc = await locateFor(req, user, entry.itemId, scope);
   if (loc) onLocated?.(loc);
@@ -470,15 +501,12 @@ async function lookupRecord(
   const all = !!(entry.sourceId || entry.filename);
   const find = async (memo: PlaybackMemo | null) => {
     const playableOf = (sources: MediaSourceRecord[] | undefined | null) =>
-      sources?.filter((s) => !s.notice && s.needs !== 'youtube');
-    const namedIn = (sources: MediaSourceRecord[] | undefined) =>
-      sources?.find((s) => s.msid === entry.sourceId) ??
-      sources?.find((s) => entry.filename && s.filename === entry.filename);
+      sources?.filter(shareable);
     const playable = playableOf(memo?.sources);
-    const named = namedIn(playable);
+    const named = namedIn(playable, entry);
     if (named || !all || !memo?.more) return { playable, named, cut: false };
     const every = playableOf(await allSourcesOf(memo));
-    return { playable, named: namedIn(every), cut: !every };
+    return { playable, named: namedIn(every, entry), cut: !every };
   };
   const kept =
     !fresh && entry.sourceId && loc ? await ensureMemo(loc, { all }) : null;
@@ -500,8 +528,13 @@ async function lookupRecord(
   if (loc && !found.named && found.cut)
     found = await find(await ensureMemo(loc, { force: true, all }));
   const { playable, named } = found;
+  const picked =
+    !named && all && !fresh && ownerToken && loc
+      ? await pickedRecord(ownerToken, loc, entry)
+      : undefined;
   const record =
     named ??
+    picked ??
     playable?.find(
       (s) => bingeGroup && s.extension.bingeGroup === bingeGroup
     ) ??
@@ -607,7 +640,16 @@ function sourceFor(
     const kept = binding.revisions[revision];
     const keptHandle = kept && unseal(kept.handle);
     const resolve = (choice: Entry, onLocate?: (loc: Located) => void) =>
-      lookupRecord(req, user, choice, binding.bingeGroup, 'guest', onLocate);
+      lookupRecord(
+        req,
+        user,
+        choice,
+        binding.bingeGroup,
+        'guest',
+        onLocate,
+        false,
+        binding.ownerToken
+      );
     let host: Located | undefined;
     let record: MediaSourceRecord | undefined;
     let handle: string | undefined;
@@ -828,6 +870,8 @@ const MAX_LINKS = 100;
 const linkSchema = z.object({
   itemId: z.string().regex(/^[0-9a-f]{32}$/),
   sourceId: z.string().max(100).optional(),
+  /** Its file, which finds it in a list where its id changed; none from an older app. */
+  filename: z.string().max(1000).optional(),
   /** How many days the link lasts; none, until it's revoked. */
   days: z.number().int().min(1).max(365).nullable().optional(),
 });
@@ -883,15 +927,24 @@ router.post('/links', async (req, res) => {
   const body = linkSchema.parse(req.body);
   if ((await shareStore.tagged(`link-owner:${user.uuid}`)).length >= MAX_LINKS)
     fail(409, `You have ${MAX_LINKS} share links; revoke one first`);
-  let loc: Located | undefined;
-  const record = await lookupRecord(
-    req,
-    user,
-    body,
-    undefined,
-    'guest',
-    (found) => (loc = found)
-  );
+  let loc = (await locateFor(req, user, body.itemId, 'guest')) ?? undefined;
+  const record =
+    (loc && body.sourceId && (await pickedRecord(token, loc, body))) ||
+    (await lookupRecord(
+      req,
+      user,
+      body,
+      undefined,
+      'guest',
+      (found) => (loc = found)
+    ).catch((error) => {
+      if ((error as { status?: number }).status !== 409) throw error;
+      logger.info('the version to share is in no list any more');
+      fail(
+        409,
+        "This version isn't in the results any more; open the title again and share it from the new list"
+      );
+    }));
   const id = randomBytes(16).toString('base64url');
   const secret = randomSecret();
   const item = await linkItem(loc);
@@ -910,6 +963,7 @@ router.post('/links', async (req, res) => {
     secret: seal(secret),
     ownerToken: seal(token),
     revisions: {},
+    bingeGroup: record.extension.bingeGroup,
     preview: item ? previewOf(item, seal) : undefined,
   };
   if ((await shareStore.create(id, () => saved, 0)) !== 'ok')

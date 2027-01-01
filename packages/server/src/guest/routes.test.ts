@@ -28,6 +28,8 @@ const fixture = vi.hoisted(() => ({
   /** The versions past the version limit, and whether the list kept still has them. */
   past: [] as { msid: string; filename: string; path: string }[],
   pastKept: false,
+  /** The versions in the list the host's own app was given, if it's still kept. */
+  ownList: null as { msid: string; filename: string; path: string }[] | null,
   logs: [] as { level: string; data: unknown; message: string }[],
   // A fake source server, so the source is read over real HTTP.
   upstream: '',
@@ -165,20 +167,41 @@ vi.mock('@aiostreams/core', async () => ({
     });
     return fixture.providerSegments;
   },
-  allSourcesOf: async (memo: { sources: unknown[] }) =>
-    fixture.pastKept
-      ? [
-          ...memo.sources,
-          ...fixture.past.map(({ msid, filename, path }) => ({
+  isMemoFresh: () => false,
+  resolveByClient: async (token: string) =>
+    token === 'host-token' && fixture.ownList
+      ? { uuid: 'owner', scope: 'app-scope' }
+      : undefined,
+  resolveByItem: async (_uuid: string, scope: string) =>
+    scope === 'app-scope' && fixture.ownList
+      ? {
+          own: true,
+          sources: fixture.ownList.map(({ msid, filename, path }) => ({
             msid,
             filename,
             url: `${fixture.upstream}${path}`,
             container: 'mkv',
             subtitles: [],
-            extension: {},
+            extension: { bingeGroup: 'picked' },
           })),
-        ]
-      : null,
+        }
+      : undefined,
+  allSourcesOf: async (memo: { own?: boolean; sources: unknown[] }) =>
+    memo.own
+      ? memo.sources
+      : fixture.pastKept
+        ? [
+            ...memo.sources,
+            ...fixture.past.map(({ msid, filename, path }) => ({
+              msid,
+              filename,
+              url: `${fixture.upstream}${path}`,
+              container: 'mkv',
+              subtitles: [],
+              extension: {},
+            })),
+          ]
+        : null,
   createLogger: () =>
     Object.fromEntries(
       ['warn', 'error', 'info', 'debug'].map((level) => [
@@ -248,7 +271,8 @@ vi.mock('../routes/jellyfin/playback.js', () => ({
   locate: async (req: { jf?: { scope?: () => string } }) => (
     fixture.scopes.push(req.jf?.scope?.()),
     {
-      ctx: { userData: fixture.hostUserData },
+      ctx: { uuid: 'owner', userData: fixture.hostUserData },
+      itemId: 'c'.repeat(32),
       descriptor: { type: 'series', id: 'tt1', season: 1, episode: 2 },
       memo:
         fixture.hostRuntimeMs === undefined
@@ -548,6 +572,7 @@ beforeEach(() => {
   fixture.requests = [];
   fixture.fetches = [];
   fixture.scopes = [];
+  fixture.ownList = null;
   fixture.chain = { hits: 0, expireA: false, thenTo: '/media/B' };
   fixture.tokens = { fresh: 1, seen: [] };
   fixture.logins = [];
@@ -1253,6 +1278,39 @@ describe('a version past the version limit', () => {
     fixture.past = [PAST];
     expect((await share('gone')).status).toBe(409);
     expect(fixture.memoCalls).toBeLessThanOrEqual(2);
+  });
+});
+describe("a version only the user's own list has", () => {
+  const PICKED = { msid: 'picked', filename: 'mine.mkv', path: '/ranged/file' };
+  const share = (body: Record<string, string>) =>
+    api('/links', 'host-token', { itemId: 'c'.repeat(32), ...body });
+  it('is shared from that list, without running the addons, and its link plays it', async () => {
+    fixture.ownList = [PICKED];
+    const made = await share({ sourceId: 'picked' });
+    expect(made.status).toBe(200);
+    expect(fixture.memoCalls).toBe(0);
+    const link = (await made.json()) as { id: string; secret: string };
+    const opened = await api('/links/exchange', '', {
+      link: link.id,
+      secret: link.secret,
+    });
+    const { token } = (await opened.json()) as { token: string };
+    const { revision } = (await (await api('/current', token)).json()) as {
+      revision: string;
+    };
+    expect(await (await media(token, revision)).text()).toBe(RANGED);
+  });
+  it('is found by its file once its id has changed', async () => {
+    const made = await share({
+      sourceId: 'an-older-id',
+      filename: 'episode.mkv',
+    });
+    expect(made.status).toBe(200);
+  });
+  it('tells the user, not a guest, when no list has it', async () => {
+    const made = await share({ sourceId: 'gone', filename: 'gone.mkv' });
+    expect(made.status).toBe(409);
+    expect(await errorOf(made)).toMatch(/^This version isn't in the results/);
   });
 });
 describe("a share link's preview", () => {
