@@ -120,7 +120,7 @@ export function Versions({
           client.token!,
           itemId,
           source.Id ?? undefined,
-          source.aiostreams?.filename,
+          source.aiostreams,
           settings.share.linkDays.read()
         )
       );

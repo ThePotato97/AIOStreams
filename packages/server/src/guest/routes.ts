@@ -85,6 +85,7 @@ const publishSchema = hostSchema.extend({
         title: z.string().max(500),
         filename: z.string().max(1000).optional(),
         sourceId: z.string().max(100).optional(),
+        release: z.string().max(100).optional(),
       })
     )
     .max(20),
@@ -446,14 +447,25 @@ async function locateFor(
     req.jf = old;
   }
 }
-/** Whether a version can be shared at all, and is the one named: by its id, else by its file. */
+/** What names a version. */
+interface Named {
+  sourceId?: string;
+  filename?: string;
+  release?: string;
+}
 const shareable = (s: MediaSourceRecord) => !s.notice && s.needs !== 'youtube';
+/**
+ * The version named: by its id, else its file, else its release. A usenet release is listed by
+ * its title until it's first opened, then by the file in it, which changes both its id and its
+ * filename; checking that it plays, as sharing does, is enough to open it.
+ */
 const namedIn = (
   sources: MediaSourceRecord[] | undefined | null,
-  entry: { sourceId?: string; filename?: string }
+  entry: Named
 ) =>
   sources?.find((s) => s.msid === entry.sourceId) ??
-  sources?.find((s) => entry.filename && s.filename === entry.filename);
+  sources?.find((s) => entry.filename && s.filename === entry.filename) ??
+  sources?.find((s) => entry.release && s.extension.release === entry.release);
 /**
  * The version the user picked, from the list they picked it from: their app's own, not the
  * guests'. Addons run again can leave it out or give the same file another id. Undefined once
@@ -462,7 +474,7 @@ const namedIn = (
 async function pickedRecord(
   token: string,
   loc: Located,
-  entry: { sourceId?: string; filename?: string }
+  entry: Named
 ): Promise<MediaSourceRecord | undefined> {
   const { uuid } = loc.ctx;
   // The list given to this token's app, whichever variant its device turned on.
@@ -481,7 +493,7 @@ async function pickedRecord(
 async function lookupRecord(
   req: Request,
   user: TokenUser,
-  entry: { itemId: string; sourceId?: string; filename?: string },
+  entry: Named & { itemId: string },
   bingeGroup?: string,
   scope: 'guest' | 'own' = 'guest',
   /** The item as the configuration has it, once found. */
@@ -498,7 +510,7 @@ async function lookupRecord(
   // (an addon that timed out, results in another order). Only a version missing from it, or
   // no choice at all, runs the addons again.
   // The app lists versions past the version limit too, which a list keeps only for a while.
-  const all = !!(entry.sourceId || entry.filename);
+  const all = !!(entry.sourceId || entry.filename || entry.release);
   const find = async (memo: PlaybackMemo | null) => {
     const playableOf = (sources: MediaSourceRecord[] | undefined | null) =>
       sources?.filter(shareable);
@@ -541,11 +553,7 @@ async function lookupRecord(
     playable?.[0];
   if (!record) fail(404, 'No playable source for this episode');
   // An explicit host selection must never silently select another file.
-  if (
-    entry.sourceId &&
-    record.msid !== entry.sourceId &&
-    (!entry.filename || record.filename !== entry.filename)
-  )
+  if (entry.sourceId && !named && !picked)
     fail(409, 'The selected source expired; ask the host to select it again');
   return record;
 }
@@ -687,7 +695,7 @@ function sourceFor(
         lookupRecord(
           req,
           user,
-          entry,
+          { ...entry, release: entry.release ?? record.extension.release },
           binding.bingeGroup,
           'guest',
           undefined,
@@ -870,8 +878,9 @@ const MAX_LINKS = 100;
 const linkSchema = z.object({
   itemId: z.string().regex(/^[0-9a-f]{32}$/),
   sourceId: z.string().max(100).optional(),
-  /** Its file, which finds it in a list where its id changed; none from an older app. */
+  /** Its file and release, which find it where its id changed; none from an older app. */
   filename: z.string().max(1000).optional(),
+  release: z.string().max(100).optional(),
   /** How many days the link lasts; none, until it's revoked. */
   days: z.number().int().min(1).max(365).nullable().optional(),
 });
@@ -956,7 +965,13 @@ router.post('/links', async (req, res) => {
     createdAt: now,
     expiresAt: body.days ? now + body.days * DAY_MS : NEVER,
     entries: [
-      { ref: id, itemId: body.itemId, title, filename: record.filename },
+      {
+        ref: id,
+        itemId: body.itemId,
+        title,
+        filename: record.filename,
+        release: record.extension.release,
+      },
     ],
     ownerCheckedAt: now,
     keyId: keyId(),

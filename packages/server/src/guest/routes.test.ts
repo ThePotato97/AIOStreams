@@ -26,10 +26,16 @@ const fixture = vi.hoisted(() => ({
   /** A list run again (`current`) comes back without the version picked from it. */
   rerunLoses: false,
   /** The versions past the version limit, and whether the list kept still has them. */
-  past: [] as { msid: string; filename: string; path: string }[],
+  past: [] as {
+    msid: string;
+    filename: string;
+    path: string;
+    release?: string;
+  }[],
   pastKept: false,
   /** The versions in the list the host's own app was given, if it's still kept. */
-  ownList: null as { msid: string; filename: string; path: string }[] | null,
+  ownList: null as
+    { msid: string; filename: string; path: string; release?: string }[] | null,
   logs: [] as { level: string; data: unknown; message: string }[],
   // A fake source server, so the source is read over real HTTP.
   upstream: '',
@@ -176,13 +182,13 @@ vi.mock('@aiostreams/core', async () => ({
     scope === 'app-scope' && fixture.ownList
       ? {
           own: true,
-          sources: fixture.ownList.map(({ msid, filename, path }) => ({
+          sources: fixture.ownList.map(({ msid, filename, path, release }) => ({
             msid,
             filename,
             url: `${fixture.upstream}${path}`,
             container: 'mkv',
             subtitles: [],
-            extension: { bingeGroup: 'picked' },
+            extension: { bingeGroup: 'picked', release },
           })),
         }
       : undefined,
@@ -192,13 +198,13 @@ vi.mock('@aiostreams/core', async () => ({
       : fixture.pastKept
         ? [
             ...memo.sources,
-            ...fixture.past.map(({ msid, filename, path }) => ({
+            ...fixture.past.map(({ msid, filename, path, release }) => ({
               msid,
               filename,
               url: `${fixture.upstream}${path}`,
               container: 'mkv',
               subtitles: [],
-              extension: {},
+              extension: { release },
             })),
           ]
         : null,
@@ -1306,6 +1312,41 @@ describe("a version only the user's own list has", () => {
       filename: 'episode.mkv',
     });
     expect(made.status).toBe(200);
+  });
+  it('still plays from its link once opening it has renamed it and the list is gone', async () => {
+    fixture.ownList = [
+      { ...PICKED, filename: 'Film.2026.1080p-GROUP', release: 'same' },
+    ];
+    // As the addons list the release once it's in the usenet library.
+    fixture.past = [
+      {
+        msid: 'renamed',
+        filename: 'a8Hq2.mkv',
+        path: '/ranged/file',
+        release: 'same',
+      },
+    ];
+    fixture.pastKept = true;
+    const made = await share({ sourceId: 'picked' });
+    expect(made.status).toBe(200);
+    fixture.ownList = null;
+    const link = (await made.json()) as { id: string; secret: string };
+    const opened = await api('/links/exchange', '', {
+      link: link.id,
+      secret: link.secret,
+    });
+    const { token } = (await opened.json()) as { token: string };
+    const { revision } = (await (await api('/current', token)).json()) as {
+      revision: string;
+    };
+    expect(await (await media(token, revision)).text()).toBe(RANGED);
+    // And is shared again with what the app still shows.
+    const again = await share({
+      sourceId: 'picked',
+      filename: 'Film.2026.1080p-GROUP',
+      release: 'same',
+    });
+    expect(again.status).toBe(200);
   });
   it('tells the user, not a guest, when no list has it', async () => {
     const made = await share({ sourceId: 'gone', filename: 'gone.mkv' });
