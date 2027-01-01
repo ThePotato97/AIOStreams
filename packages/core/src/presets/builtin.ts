@@ -3,6 +3,7 @@ import { StreamParser, getRegexForTextAfterEmojis } from '../parser/index.js';
 import FileParser from '../parser/file.js';
 import {
   arrayMerge,
+  isScrambledFileOf,
   mergeParsedFiles,
   applySeasonPackHeuristics,
 } from '../parser/merge.js';
@@ -51,9 +52,11 @@ export class BuiltinStreamParser extends StreamParser {
     const folderParsed = parsedStream.folderName
       ? FileParser.parse(parsedStream.folderName)
       : undefined;
-    const fileParsed = parsedStream.filename
-      ? FileParser.parse(parsedStream.filename)
-      : undefined;
+    const fileParsed =
+      parsedStream.filename &&
+      !isScrambledFileOf(parsedStream.filename, folderParsed)
+        ? FileParser.parse(parsedStream.filename)
+        : undefined;
     const provided = stream.parsedMediaInfo as ParsedMediaInfo | undefined;
     if (provided) {
       if (typeof provided.duration === 'number')

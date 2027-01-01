@@ -31,6 +31,7 @@ import {
 import { normaliseCountryCode } from '../utils/countries.js';
 import { partial_ratio } from 'fuzzball';
 import { ParsedResult } from '@aiostreams/release-parser';
+import { isScrambledFileOf } from '../parser/merge.js';
 import { parseTorrentTitleCached } from '../parser/title.js';
 import { unwrapProxyUrl } from '../proxy/token.js';
 import { ServiceCapabilityToggles } from '../db/schemas.js';
@@ -815,8 +816,10 @@ export async function selectFileInTorrentOrNZB(
 
   // Select the best matching file
   const bestMatch = fileScores[0];
-  const parsedFile = parsedFiles.get(bestMatch.file.name ?? '');
   const parsedTitle = parsedFiles.get(torrentOrNZB.title ?? '');
+  const parsedFile = isScrambledFileOf(bestMatch.file.name, parsedTitle)
+    ? parsedTitle
+    : parsedFiles.get(bestMatch.file.name ?? '');
 
   if (
     metadata &&

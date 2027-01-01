@@ -20,6 +20,7 @@ import {
   getRegexForTextAfterEmojis,
 } from './utils.js';
 import {
+  isScrambledFileOf,
   mergeParsedFiles,
   arrayMerge,
   applySeasonPackHeuristics,
@@ -648,9 +649,11 @@ class StreamParser {
     const folderParsed = parsedStream.folderName
       ? FileParser.parse(parsedStream.folderName)
       : undefined;
-    const fileParsed = parsedStream.filename
-      ? FileParser.parse(parsedStream.filename)
-      : undefined;
+    const fileParsed =
+      parsedStream.filename &&
+      !isScrambledFileOf(parsedStream.filename, folderParsed)
+        ? FileParser.parse(parsedStream.filename)
+        : undefined;
 
     const merged = mergeParsedFiles(fileParsed, folderParsed, {
       // Overrides to include any info we can extract from the stream description
