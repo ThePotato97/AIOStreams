@@ -7,9 +7,9 @@ import { selectFileInTorrentOrNZB } from '../debrid/utils.js';
 import type { ParsedFile } from '../db/schemas.js';
 import FileParser from './file.js';
 import { parseTorrentTitleCached } from './title.js';
-import { isScrambledFileOf } from './merge.js';
+import { isScrambledFileOf, listedFileName } from './merge.js';
 
-const SCRAMBLED = 'OaScS5E7kQ2mZ9bVt4LwXy8RnPdHj3Gf.mkv';
+const SCRAMBLED = 'OaScX5X7S60ivKs2Nh9MS6huO4pI3xFo.mkv';
 
 const parser = Object.create(BuiltinStreamParser.prototype) as {
   getParsedFile: (stream: object, parsed: object) => ParsedFile | undefined;
@@ -57,4 +57,20 @@ describe('isScrambledFileOf', () => {
     it(`still reads ${file} in ${release}`, () => {
       assert.equal(isScrambledFileOf(file, FileParser.parse(release)), false);
     });
+});
+
+describe('listedFileName', () => {
+  const title = 'Some.Movie.2026.1080p.DCPRIP.x264-GROUP';
+  it("is the release's title for a random name, with the file's extension", () => {
+    assert.equal(listedFileName(SCRAMBLED, title), `${title}.mkv`);
+    assert.equal(listedFileName(SCRAMBLED.slice(0, -4), title), title);
+  });
+  it('is its own name where that says something', () => {
+    const named = 'Some.Movie.2026.1080p.mkv';
+    assert.equal(listedFileName(named, title), named);
+    assert.equal(
+      listedFileName(SCRAMBLED, 'Some.Show.S05.1080p-GROUP'),
+      SCRAMBLED
+    );
+  });
 });

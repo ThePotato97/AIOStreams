@@ -1,4 +1,5 @@
 import { ParsedFile } from '../db/schemas.js';
+import FileParser from './file.js';
 import { isProbablyObfuscated } from '../usenet/nzb/obfuscation.js';
 
 const lettersAndDigits = (text: string) =>
@@ -6,7 +7,7 @@ const lettersAndDigits = (text: string) =>
 
 /**
  * Whether a file has a random name, where its release's name says what it is. Random characters
- * can spell a season and episode ("…S5E7…"), which would pass a movie off as a show. A release
+ * can spell a season and episode ("…5X7…"), which would pass a movie off as a show. A release
  * that leaves the episode to its files, such as a season pack, still needs theirs.
  */
 export function isScrambledFileOf(
@@ -30,6 +31,16 @@ export function isScrambledFileOf(
     isProbablyObfuscated(filename) &&
     !lettersAndDigits(base).includes(lettersAndDigits(release.title))
   );
+}
+
+/** A release's only file as it's listed: by the release's title where its own name is random. */
+export function listedFileName(
+  filename: string | undefined,
+  title: string | undefined
+): string | undefined {
+  if (!filename || !title) return filename;
+  if (!isScrambledFileOf(filename, FileParser.parse(title))) return filename;
+  return `${title}${filename.match(/\.[A-Za-z0-9]{2,4}$/)?.[0] ?? ''}`;
 }
 
 /**

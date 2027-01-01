@@ -44,6 +44,7 @@ import {
 import { markReleaseDeadForCode } from '../release-blocklist/feedback.js';
 import { nzbContentKey } from '../release-blocklist/keys.js';
 import { NativeTorrents } from '../torrent/index.js';
+import { listedFileName } from '../parser/merge.js';
 import { engineStreamPath } from '../engine/urls.js';
 
 const logger = createLogger('usenet/service');
@@ -157,8 +158,13 @@ export class NativeService
       }
       const posted = entry ? probed.get(entry.nzbHash) : undefined;
       const files: DebridFile[] | undefined = entry?.files.length
-        ? toDebridFiles(entry.files).map((file) => {
-            const stored = storedFileInfo(posted, file);
+        ? toDebridFiles(entry.files).map((kept, _, { length }) => {
+            // By the name it's kept under; only the listing shows another.
+            const stored = storedFileInfo(posted, kept);
+            const file =
+              length === 1
+                ? { ...kept, name: listedFileName(kept.name, name) }
+                : kept;
             return stored
               ? {
                   ...file,
